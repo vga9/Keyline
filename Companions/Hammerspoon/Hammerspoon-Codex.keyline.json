@@ -1,0 +1,92 @@
+{
+  "version": 4,
+  "schemes": [
+    {
+      "id": "FD11D4A7-B63C-4010-890D-C7305F203F14",
+      "name": "Hammerspoon 指针 · Codex",
+      "scope": {
+        "application": {
+          "bundleIdentifier": "com.openai.codex",
+          "name": "Codex"
+        }
+      },
+      "enabled": false,
+      "bindings": {
+        "chromecast": {
+          "03": {
+            "shortcut": {
+              "_0": {
+                "keyCode": 105,
+                "flags": 0,
+                "label": "F13"
+              }
+            }
+          },
+          "04": {
+            "shortcut": {
+              "_0": {
+                "keyCode": 107,
+                "flags": 0,
+                "label": "F14"
+              }
+            }
+          },
+          "05": {
+            "shortcut": {
+              "_0": {
+                "keyCode": 113,
+                "flags": 0,
+                "label": "F15"
+              }
+            }
+          },
+          "06": {
+            "shortcut": {
+              "_0": {
+                "keyCode": 106,
+                "flags": 0,
+                "label": "F16"
+              }
+            }
+          },
+          "07": {
+            "shortcut": {
+              "_0": {
+                "keyCode": 64,
+                "flags": 0,
+                "label": "F17"
+              }
+            }
+          },
+          "0B": {
+            "shortcut": {
+              "_0": {
+                "keyCode": 79,
+                "flags": 0,
+                "label": "F18"
+              }
+            }
+          },
+          "0E": {
+            "shortcut": {
+              "_0": {
+                "keyCode": 80,
+                "flags": 0,
+                "label": "F19"
+              }
+            }
+          },
+          "0F": {
+            "shortcut": {
+              "_0": {
+                "keyCode": 90,
+                "flags": 0,
+                "label": "F20"
+              }
+            }
+          }
+        }
+      }
+    }
+  ]
+}

@@ -1,0 +1,22 @@
+[
+  {"id":"functionKeys","title":"F13–F20","inputs":[
+    {"action":"up","label":"向上移动","keyCode":105,"display":"F13"},
+    {"action":"down","label":"向下移动","keyCode":107,"display":"F14"},
+    {"action":"left","label":"向左移动","keyCode":113,"display":"F15"},
+    {"action":"right","label":"向右移动","keyCode":106,"display":"F16"},
+    {"action":"primary","label":"左键","keyCode":64,"display":"F17"},
+    {"action":"secondary","label":"右键","keyCode":79,"display":"F18"},
+    {"action":"scrollUp","label":"向上滚动","keyCode":80,"display":"F19"},
+    {"action":"scrollDown","label":"向下滚动","keyCode":90,"display":"F20"}
+  ]},
+  {"id":"hyper","title":"⌃⌥⌘ + I K J L U O Y H","inputs":[
+    {"action":"up","label":"向上移动","keyCode":34,"display":"⌃⌥⌘I"},
+    {"action":"down","label":"向下移动","keyCode":40,"display":"⌃⌥⌘K"},
+    {"action":"left","label":"向左移动","keyCode":38,"display":"⌃⌥⌘J"},
+    {"action":"right","label":"向右移动","keyCode":37,"display":"⌃⌥⌘L"},
+    {"action":"primary","label":"左键","keyCode":32,"display":"⌃⌥⌘U"},
+    {"action":"secondary","label":"右键","keyCode":31,"display":"⌃⌥⌘O"},
+    {"action":"scrollUp","label":"向上滚动","keyCode":16,"display":"⌃⌥⌘Y"},
+    {"action":"scrollDown","label":"向下滚动","keyCode":4,"display":"⌃⌥⌘H"}
+  ]}
+]

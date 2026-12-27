@@ -1,0 +1,4 @@
+"NSBluetoothAlwaysUsageDescription" = "连接蓝牙语音遥控器并接收语音音频。";
+"NSBluetoothPeripheralUsageDescription" = "连接蓝牙语音遥控器并接收语音音频。";
+"NSInputMonitoringUsageDescription" = "接收遥控器按键并阻止未绑定按键触发系统操作。";
+"NSMicrophoneUsageDescription" = "用于将遥控器麦克风的声音接入音频通道；不会采集 Mac 内置或外接麦克风。";

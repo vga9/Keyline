@@ -1,0 +1,4 @@
+"NSBluetoothAlwaysUsageDescription" = "Connect to a Bluetooth voice remote and receive microphone audio.";
+"NSBluetoothPeripheralUsageDescription" = "Connect to a Bluetooth voice remote and receive microphone audio.";
+"NSInputMonitoringUsageDescription" = "Receive remote button events and suppress native actions for unbound buttons.";
+"NSMicrophoneUsageDescription" = "Allows remote microphone audio to reach the audio channel. Keyline does not capture built-in or external Mac microphones.";
