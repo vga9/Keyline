@@ -256,6 +256,132 @@ enum SchemeNormalizationSelfTest {
             let writeFailure = RemoteSchemeStore(defaults: defaults, persist: { _ in throw Expected.failure }, backup: { _ in })
             check(writeFailure.error != nil && defaults.data(forKey: RemoteSchemeStore.storageKey) == oldData, "write failure retains exact original archive")
             check(normalized.scheme(appID)?.enabled == originalSchemes.first { $0.id == appID }?.enabled, "edits never changed enabled state")
+
+            // Read-only library: explicit retry never overwrites a still-bad
+            // original, and succeeds only after the stored data is readable.
+            do {
+                let retrySuite = "local.keyline.retry-test.\(UUID())"
+                let retryDefaults = UserDefaults(suiteName: retrySuite)!
+                defer { retryDefaults.removePersistentDomain(forName: retrySuite) }
+                let corrupt = Data("not-json".utf8)
+                retryDefaults.set(corrupt, forKey: RemoteSchemeStore.storageKey)
+                let unreadable = RemoteSchemeStore(defaults: retryDefaults, preferenceDomain: retrySuite)
+                check(unreadable.loadError != nil && unreadable.schemes.isEmpty &&
+                      retryDefaults.data(forKey: RemoteSchemeStore.storageKey) == corrupt,
+                      "retry fixture starts read-only with original bytes intact")
+                check(!unreadable.retryLoad() && unreadable.loadError != nil &&
+                      retryDefaults.data(forKey: RemoteSchemeStore.storageKey) == corrupt &&
+                      unreadable.create(name: "Blocked", scope: .application(bundleIdentifier: "example.blocked", name: "Blocked")) == nil,
+                      "failed retry stays read-only without replacing original data")
+                let validData = try SchemeArchiveCodec.encodeLibrary(
+                    .starter(enabled: .global, bindings: RemoteSchemeStore.defaultBindings(preset:)))
+                retryDefaults.set(validData, forKey: RemoteSchemeStore.storageKey)
+                check(unreadable.retryLoad() && unreadable.loadError == nil && unreadable.schemes.count == 4 &&
+                      retryDefaults.data(forKey: RemoteSchemeStore.storageKey) == validData,
+                      "explicit retry re-reads a repaired library without rewriting it")
+                check(unreadable.create(name: "Allowed", scope: .application(bundleIdentifier: "example.allowed", name: "Allowed")) != nil,
+                      "successful retry restores normal edits")
+            }
+
+            // Safe recovery from verified old-format backups: backup before
+            // overwrite, reject invalid/tampered backups, keep original on
+            // persistence failure, and migrate legacy schemes on success.
+            do {
+                enum RecoveryFailure: Error { case rejected }
+                let recoverySuite = "local.keyline.recovery-test.\(UUID())"
+                let recoveryDefaults = UserDefaults(suiteName: recoverySuite)!
+                defer { recoveryDefaults.removePersistentDomain(forName: recoverySuite) }
+                let legacyV4Backup = try SchemeArchiveCodec.encodeTransfer(originalSchemes[0])
+                let legacyV3Backup = try fixture(version: 3, sleep: false)
+                recoveryDefaults.set(legacyV4Backup, forKey: "remoteSchemes.beforeV5")
+                recoveryDefaults.set(legacyV3Backup, forKey: "remoteSchemes.beforeV4")
+                recoveryDefaults.set(Data("invalid-backup".utf8), forKey: "remoteSchemes.recovery.invalid")
+                let corrupt = Data("broken-current-library".utf8)
+                recoveryDefaults.set(corrupt, forKey: RemoteSchemeStore.storageKey)
+                let unreadable = RemoteSchemeStore(defaults: recoveryDefaults, preferenceDomain: recoverySuite)
+                let candidates = unreadable.availableBackups()
+                check(candidates.map(\.name) == ["remoteSchemes.beforeV5", "remoteSchemes.beforeV4"],
+                      "only decodable old v4/v3 backups are offered, invalid backup is not")
+                check(unreadable.availableBackups().count == 2, "backup validation is read-only and repeatable")
+
+                let failing = RemoteSchemeStore(defaults: recoveryDefaults, preferenceDomain: recoverySuite,
+                                                persist: { _ in throw RecoveryFailure.rejected })
+                let failingCandidate = failing.availableBackups().first!
+                check(!failing.restoreBackup(failingCandidate) &&
+                      failing.error == "恢复备份失败，原始数据已保留。" &&
+                      failing.loadError != nil && failing.schemes.isEmpty &&
+                      recoveryDefaults.data(forKey: RemoteSchemeStore.storageKey) == corrupt,
+                      "failed restore keeps original raw bytes and read-only state")
+                let failedRecoveryKeys = recoveryDefaults.dictionaryRepresentation().keys
+                    .filter { $0.hasPrefix("remoteSchemes.recovery.") && $0 != "remoteSchemes.recovery.invalid" }
+                check(failedRecoveryKeys.count == 1 &&
+                      recoveryDefaults.data(forKey: failedRecoveryKeys[0]) == corrupt,
+                      "failed restore still backed up original bytes under a unique key")
+
+                check(unreadable.restoreBackup(candidates[0]) && unreadable.loadError == nil &&
+                      unreadable.schemes.count == 1 && unreadable.global?.id == originalSchemes[0].id &&
+                      recoveryDefaults.data(forKey: "remoteSchemes.beforeV5") == legacyV4Backup &&
+                      recoveryDefaults.data(forKey: "remoteSchemes.beforeV4") == legacyV3Backup,
+                      "v4 backup restores and migrates without overwriting backup sources")
+                let recoveryKeys = recoveryDefaults.dictionaryRepresentation().keys
+                    .filter { $0.hasPrefix("remoteSchemes.recovery.") && $0 != "remoteSchemes.recovery.invalid" }
+                check(recoveryKeys.count == 2 && Set(recoveryKeys).count == 2 &&
+                      recoveryKeys.allSatisfy { recoveryDefaults.data(forKey: $0) == corrupt },
+                      "each recovery creates a new backup and never overwrites earlier originals")
+                check(!unreadable.restoreBackup(candidates[0]),
+                      "recovery is refused once the library is readable again")
+                let reloaded = RemoteSchemeStore(defaults: recoveryDefaults, preferenceDomain: recoverySuite)
+                check(reloaded.error == nil && reloaded.schemes == unreadable.schemes &&
+                      recoveryDefaults.data(forKey: "remoteSchemes.beforeV5") == legacyV4Backup,
+                      "restored old backup persists canonical v5 data")
+
+                // Tampered candidate data is rejected before any write.
+                let recoveryCorrupt = Data("broken-again".utf8)
+                recoveryDefaults.set(recoveryCorrupt, forKey: RemoteSchemeStore.storageKey)
+                let again = RemoteSchemeStore(defaults: recoveryDefaults, preferenceDomain: recoverySuite)
+                let validCandidate = again.availableBackups().first!
+                let tampered = SchemeBackupCandidate(id: validCandidate.id, name: validCandidate.name,
+                                                     data: Data("tampered".utf8), origin: validCandidate.origin)
+                check(!again.restoreBackup(tampered) &&
+                      recoveryDefaults.data(forKey: RemoteSchemeStore.storageKey) == recoveryCorrupt &&
+                      again.loadError != nil,
+                      "tampered backup is rejected without touching original data")
+            }
+
+            // File-backed production backup discovery/recovery uses an isolated
+            // directory and backs up the unreadable original as a new file.
+            do {
+                let fileSuite = "local.keyline.recovery-file-test.\(UUID())"
+                let fileDefaults = UserDefaults(suiteName: fileSuite)!
+                defer { fileDefaults.removePersistentDomain(forName: fileSuite) }
+                let backupFolder = FileManager.default.temporaryDirectory
+                    .appendingPathComponent("keyline-recovery-backups-\(UUID())", isDirectory: true)
+                defer { try? FileManager.default.removeItem(at: backupFolder) }
+                try FileManager.default.createDirectory(at: backupFolder, withIntermediateDirectories: true)
+                let legacyBackup = try SchemeArchiveCodec.encodeTransfer(originalSchemes[0])
+                let backupFile = backupFolder.appendingPathComponent("schemes-before-keyline-v5-fixture.json")
+                try legacyBackup.write(to: backupFile)
+                try Data("bad".utf8).write(to: backupFolder.appendingPathComponent("schemes-before-keyline-v5-bad.json"))
+                try Data("other".utf8).write(to: backupFolder.appendingPathComponent("unrelated.json"))
+                let corrupt = Data("broken-file-recovery".utf8)
+                fileDefaults.set(corrupt, forKey: RemoteSchemeStore.storageKey)
+                let store = RemoteSchemeStore(defaults: fileDefaults, preferenceDomain: fileSuite,
+                                              backupDirectory: backupFolder)
+                let candidates = store.availableBackups()
+                check(candidates.count == 1 && candidates[0].name == backupFile.lastPathComponent,
+                      "file backup discovery validates and ignores unrelated/invalid files")
+                check(store.restoreBackup(candidates[0]) && store.loadError == nil &&
+                      store.schemes.first?.id == originalSchemes[0].id,
+                      "file-backed old backup restores and migrates")
+                let files = try FileManager.default.contentsOfDirectory(atPath: backupFolder.path)
+                let recoveryFiles = files.filter { $0.hasPrefix("schemes-recovery-backup-") && $0.hasSuffix(".json") }
+                let savedRecovery = recoveryFiles.count == 1
+                    ? try Data(contentsOf: backupFolder.appendingPathComponent(recoveryFiles[0])) : nil
+                let unchangedBackup = try Data(contentsOf: backupFile) == legacyBackup
+                check(recoveryFiles.count == 1 && savedRecovery == corrupt && unchangedBackup &&
+                      files.contains("unrelated.json"),
+                      "file recovery preserves original bytes in a new file without overwriting backups")
+            }
         } catch { check(false, "unexpected error: \(error)") }
         FileHandle.standardOutput.write(Data("[NORMALIZATION-TEST] \(checks - failures)/\(checks); isolated data only; no hardware or installed app changes\n".utf8))
         return failures == 0

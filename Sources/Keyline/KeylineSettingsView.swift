@@ -59,6 +59,11 @@ enum HelperControlState: Equatable {
         }
     }
 
+    /// Non-current or broken helpers can still be removed with the same
+    /// administrator-authorized uninstall path as a current helper.
+    var offersSecondaryUninstall: Bool {
+        self == .needsRepair || self == .needsUpdate
+    }
 }
 
 /// Shared footer/card helper prompt state. Permissions missing never hide the
@@ -396,7 +401,11 @@ struct KeylineSettingsView: View {
                                detail: spec.detail,
                                actionTitle: helperControl.actionTitleKey,
                                disabled: console.helperAdminActionInProgress,
-                               perform: { performHelperControl(helperControl.action) })
+                               perform: { performHelperControl(helperControl.action) },
+                               secondaryActionTitle: helperControl.offersSecondaryUninstall ? "卸载" : nil,
+                               secondaryDisabled: console.helperAdminActionInProgress,
+                               secondaryPerform: helperControl.offersSecondaryUninstall
+                                   ? { performHelperControl(.uninstall) } : nil)
         case .accessibility:
             permission(spec, granted: console.accessibilityGranted)
         case .inputMonitoring:

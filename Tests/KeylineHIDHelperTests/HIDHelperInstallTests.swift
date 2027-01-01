@@ -3,6 +3,7 @@ import Foundation
 import XCTest
 import KeylineHIDProtocol
 import KeylineHIDHelperInstall
+import KeylineHIDHelperCore
 
 private final class FakeAdminRunner: HIDHelperAdminCommandRunning {
     var outcome: HIDHelperAdminOutcome = .success
@@ -79,25 +80,25 @@ final class HIDHelperInstallTests: XCTestCase {
         ), .outdated(installed: nil, expected: "12509"))
         XCTAssertEqual(HIDHelperInstallPolicy.evaluate(
             helperExists: true, plistExists: true, plistMatches: true,
-            signatureValid: true, installedVersion: "12509", expectedVersion: "12511"
-        ), .outdated(installed: "12509", expected: "12511"))
+            signatureValid: true, installedVersion: "12509", expectedVersion: HIDHelperConstants.helperVersion
+        ), .outdated(installed: "12509", expected: HIDHelperConstants.helperVersion))
         XCTAssertEqual(HIDHelperInstallPolicy.evaluate(
             helperExists: true, plistExists: true, plistMatches: true,
-            signatureValid: true, installedVersion: "12510", expectedVersion: "12511"
-        ), .outdated(installed: "12510", expected: "12511"))
+            signatureValid: true, installedVersion: "12510", expectedVersion: HIDHelperConstants.helperVersion
+        ), .outdated(installed: "12510", expected: HIDHelperConstants.helperVersion))
         XCTAssertEqual(HIDHelperInstallPolicy.evaluate(
             helperExists: true, plistExists: true, plistMatches: true,
             signatureValid: true, installedVersion: "12509", expectedVersion: "12509"
         ), .current(version: "12509"))
         XCTAssertEqual(HIDHelperInstallPolicy.evaluate(
             helperExists: true, plistExists: true, plistMatches: true,
-            signatureValid: true, installedVersion: "12511", expectedVersion: "12509"
-        ), .current(version: "12511"))
+            signatureValid: true, installedVersion: HIDHelperConstants.helperVersion, expectedVersion: "12509"
+        ), .current(version: HIDHelperConstants.helperVersion))
         XCTAssertTrue(HIDHelperInstallationStatus.current(version: "12509").isCurrent)
-        XCTAssertEqual(HIDHelperInstallationStatus.outdated(installed: "12509", expected: "12511").installedVersion, "12509")
-        XCTAssertEqual(HIDHelperInstallationStatus.outdated(installed: "12510", expected: "12511"),
-                       .outdated(installed: "12510", expected: "12511"))
-        XCTAssertFalse(HIDHelperInstallationStatus.outdated(installed: "12510", expected: "12511").isCurrent)
+        XCTAssertEqual(HIDHelperInstallationStatus.outdated(installed: "12509", expected: HIDHelperConstants.helperVersion).installedVersion, "12509")
+        XCTAssertEqual(HIDHelperInstallationStatus.outdated(installed: "12510", expected: HIDHelperConstants.helperVersion),
+                       .outdated(installed: "12510", expected: HIDHelperConstants.helperVersion))
+        XCTAssertFalse(HIDHelperInstallationStatus.outdated(installed: "12510", expected: HIDHelperConstants.helperVersion).isCurrent)
     }
 
     func testInstallProbeReadsOnlyFixedTempLocationsAndRejectsSymlinksAndExtraPlistKeys() throws {
@@ -118,9 +119,9 @@ final class HIDHelperInstallTests: XCTestCase {
         try Data("12509\n".utf8).write(to: URL(fileURLWithPath: loc.version))
         XCTAssertEqual(probe.status(expectedVersion: "12509"), .current(version: "12509"))
         XCTAssertEqual(verified, [loc.helper])
-        XCTAssertEqual(probe.status(expectedVersion: "12511"), .outdated(installed: "12509", expected: "12511"))
+        XCTAssertEqual(probe.status(expectedVersion: HIDHelperConstants.helperVersion), .outdated(installed: "12509", expected: HIDHelperConstants.helperVersion))
         try Data("12510\n".utf8).write(to: URL(fileURLWithPath: loc.version))
-        XCTAssertEqual(probe.status(expectedVersion: "12511"), .outdated(installed: "12510", expected: "12511"))
+        XCTAssertEqual(probe.status(expectedVersion: HIDHelperConstants.helperVersion), .outdated(installed: "12510", expected: HIDHelperConstants.helperVersion))
         try Data("12509\n".utf8).write(to: URL(fileURLWithPath: loc.version))
 
         validSignature = false
@@ -164,11 +165,11 @@ final class HIDHelperInstallTests: XCTestCase {
         let command = try HIDHelperAdminCommandBuilder.install(
             appPath: app,
             certificateSHA1: fingerprint.lowercased(),
-            version: "12511",
+            version: HIDHelperConstants.helperVersion,
             helperSHA256: hash.uppercased()
         )
         XCTAssertEqual(command.arguments, [
-            "install", app, fingerprint, "12511", hash
+            "install", app, fingerprint, HIDHelperConstants.helperVersion, hash
         ])
         XCTAssertTrue(command.appleScriptSource.hasPrefix("do shell script \""))
         XCTAssertTrue(command.appleScriptSource.hasSuffix("\" with administrator privileges"))
@@ -195,7 +196,7 @@ final class HIDHelperInstallTests: XCTestCase {
         let quoted = try HIDHelperAdminCommandBuilder.install(
             appPath: hostile,
             certificateSHA1: fingerprint,
-            version: "12511",
+            version: HIDHelperConstants.helperVersion,
             helperSHA256: hash
         )
         XCTAssertTrue(quoted.shellCommand.contains("'\\''"))
@@ -204,22 +205,22 @@ final class HIDHelperInstallTests: XCTestCase {
         XCTAssertFalse(FileManager.default.fileExists(atPath: "/tmp/pwned"))
 
         XCTAssertThrowsError(try HIDHelperAdminCommandBuilder.install(
-            appPath: "/tmp/other", certificateSHA1: fingerprint, version: "12511", helperSHA256: hash
+            appPath: "/tmp/other", certificateSHA1: fingerprint, version: HIDHelperConstants.helperVersion, helperSHA256: hash
         )) { XCTAssertEqual($0 as? HIDHelperAdminCommandError, .invalidAppPath) }
         XCTAssertThrowsError(try HIDHelperAdminCommandBuilder.install(
-            appPath: "relative/Keyline.app", certificateSHA1: fingerprint, version: "12511", helperSHA256: hash
+            appPath: "relative/Keyline.app", certificateSHA1: fingerprint, version: HIDHelperConstants.helperVersion, helperSHA256: hash
         )) { XCTAssertEqual($0 as? HIDHelperAdminCommandError, .invalidPath) }
         XCTAssertThrowsError(try HIDHelperAdminCommandBuilder.install(
-            appPath: "/tmp/a\nKeyline.app", certificateSHA1: fingerprint, version: "12511", helperSHA256: hash
+            appPath: "/tmp/a\nKeyline.app", certificateSHA1: fingerprint, version: HIDHelperConstants.helperVersion, helperSHA256: hash
         )) { XCTAssertEqual($0 as? HIDHelperAdminCommandError, .invalidPath) }
         XCTAssertThrowsError(try HIDHelperAdminCommandBuilder.install(
-            appPath: app, certificateSHA1: String(repeating: "Z", count: 40), version: "12511", helperSHA256: hash
+            appPath: app, certificateSHA1: String(repeating: "Z", count: 40), version: HIDHelperConstants.helperVersion, helperSHA256: hash
         )) { XCTAssertEqual($0 as? HIDHelperAdminCommandError, .invalidCertificateFingerprint) }
         XCTAssertThrowsError(try HIDHelperAdminCommandBuilder.install(
             appPath: app, certificateSHA1: fingerprint, version: "01", helperSHA256: hash
         )) { XCTAssertEqual($0 as? HIDHelperAdminCommandError, .invalidVersion) }
         XCTAssertThrowsError(try HIDHelperAdminCommandBuilder.install(
-            appPath: app, certificateSHA1: fingerprint, version: "12511", helperSHA256: "short"
+            appPath: app, certificateSHA1: fingerprint, version: HIDHelperConstants.helperVersion, helperSHA256: "short"
         )) { XCTAssertEqual($0 as? HIDHelperAdminCommandError, .invalidHelperHash) }
 
         let uninstall = try HIDHelperAdminCommandBuilder.uninstall(appPath: app, certificateSHA1: fingerprint)
@@ -275,13 +276,14 @@ final class HIDHelperInstallTests: XCTestCase {
         let hash: String
     }
 
-    private func makeInstallFixture(runLaunchctl: @escaping (HIDHelperLaunchctlAction, String) -> Int32 = { _, _ in 0 })
+    private func makeInstallFixture(runLaunchctl: @escaping (HIDHelperLaunchctlAction, String) -> Int32 = { _, _ in 0 },
+                                    spawnWatchdog: @escaping (String) -> Bool = { _ in true })
         throws -> InstallFixture {
         let root = try makeTempRoot()
         let app = root.appendingPathComponent("Keyline.app", isDirectory: true)
         try FileManager.default.createDirectory(at: app.appendingPathComponent("Contents/MacOS"), withIntermediateDirectories: true)
         try FileManager.default.createDirectory(at: app.appendingPathComponent("Contents/Library/LaunchDaemons"), withIntermediateDirectories: true)
-        let version = "12511"
+        let version = HIDHelperConstants.helperVersion
         let data = installerFixtureBinary(version: version)
         try data.write(to: app.appendingPathComponent("Contents/MacOS/KeylineHIDHelper"))
         try Data(HIDHelperConstants.expectedDaemonPlistXML.utf8)
@@ -293,7 +295,8 @@ final class HIDHelperInstallTests: XCTestCase {
             verifyCode: { path, requirement in
                 !path.isEmpty && requirement.contains("identifier") && requirement.contains("certificate leaf = H\"")
             },
-            runLaunchctl: runLaunchctl
+            runLaunchctl: runLaunchctl,
+            spawnWatchdog: spawnWatchdog
         )
         return InstallFixture(root: root, app: app, directories: directories, environment: env,
                               cert: String(repeating: "A", count: 40), version: version,
@@ -303,11 +306,11 @@ final class HIDHelperInstallTests: XCTestCase {
     private func precreateOldInstall(_ fixture: InstallFixture) throws {
         try FileManager.default.createDirectory(atPath: fixture.directories.helperDirectory, withIntermediateDirectories: true)
         try FileManager.default.createDirectory(atPath: fixture.directories.daemonDirectory, withIntermediateDirectories: true)
-        try installerFixtureBinary(version: "12509", payload: "old-helper")
+        try installerFixtureBinary(version: "12511", payload: "old-helper")
             .write(to: URL(fileURLWithPath: fixture.directories.helperPath))
         try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: fixture.directories.helperPath)
         try Data(HIDHelperConstants.expectedDaemonPlistXML.utf8).write(to: URL(fileURLWithPath: fixture.directories.plistPath))
-        try Data("12509\n".utf8).write(to: URL(fileURLWithPath: fixture.directories.versionPath))
+        try Data("12511\n".utf8).write(to: URL(fileURLWithPath: fixture.directories.versionPath))
     }
 
     func testPrivilegedInstallerInstallsVerifiedRootCopiesAndCleansUp() throws {
@@ -320,7 +323,7 @@ final class HIDHelperInstallTests: XCTestCase {
         XCTAssertEqual(try Data(contentsOf: URL(fileURLWithPath: fixture.directories.helperPath)), fixture.helperData)
         XCTAssertEqual(try Data(contentsOf: URL(fileURLWithPath: fixture.directories.plistPath)),
                        Data(HIDHelperConstants.expectedDaemonPlistXML.utf8))
-        XCTAssertEqual(try String(contentsOfFile: fixture.directories.versionPath, encoding: .utf8), "12511\n")
+        XCTAssertEqual(try String(contentsOfFile: fixture.directories.versionPath, encoding: .utf8), HIDHelperConstants.helperVersion + "\n")
         let helperMode = try FileManager.default.attributesOfItem(atPath: fixture.directories.helperPath)[.posixPermissions] as? NSNumber
         XCTAssertEqual(helperMode?.intValue, 0o755)
         let plistMode = try FileManager.default.attributesOfItem(atPath: fixture.directories.plistPath)[.posixPermissions] as? NSNumber
@@ -441,7 +444,8 @@ final class HIDHelperInstallTests: XCTestCase {
         let environment = HIDHelperPrivilegedEnvironment(
             expectedOwnerUID: geteuid(), expectedOwnerGID: getegid(),
             verifyCode: { _, _ in true },
-            runLaunchctl: { action, _ in actions.append(action); return 0 }
+            runLaunchctl: { action, _ in actions.append(action); return 0 },
+            spawnWatchdog: { _ in true }
         )
         let installer = HIDHelperPrivilegedInstaller(directories: fixture.directories, environment: environment)
         XCTAssertNil(installer.uninstall())
@@ -453,5 +457,255 @@ final class HIDHelperInstallTests: XCTestCase {
                      fixture.directories.backupDirectory] {
             XCTAssertFalse(FileManager.default.fileExists(atPath: path), path)
         }
+    }
+
+    func testPrivilegedUninstallRemovesNonCurrentIncompleteInvalidHelperAndKeepsIdentityInputs() throws {
+        let fixture = try makeInstallFixture()
+        defer { try? FileManager.default.removeItem(at: fixture.root) }
+        try FileManager.default.createDirectory(atPath: fixture.directories.helperDirectory, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(atPath: fixture.directories.daemonDirectory, withIntermediateDirectories: true)
+        // Abnormal non-current install: invalid helper payload, tampered plist,
+        // wrong version marker, update leftovers and backup.
+        try FileManager.default.createDirectory(atPath: fixture.directories.backupDirectory, withIntermediateDirectories: true)
+        try Data("not-a-signed-helper".utf8).write(to: URL(fileURLWithPath: fixture.directories.backupHelperPath))
+        let target = fixture.root.appendingPathComponent("still-owned-target")
+        try Data("target".utf8).write(to: target)
+        try FileManager.default.createSymbolicLink(atPath: fixture.directories.helperPath,
+                                                   withDestinationPath: target.path)
+        try Data("<plist><dict><key>Label</key><string>wrong</string></dict></plist>".utf8)
+            .write(to: URL(fileURLWithPath: fixture.directories.plistPath))
+        try Data("not-a-version\n".utf8).write(to: URL(fileURLWithPath: fixture.directories.versionPath))
+        for path in [fixture.directories.updateStagingPath, fixture.directories.updateBackupPath,
+                     fixture.directories.updateBackupVersionPath, fixture.directories.updatePendingPath,
+                     fixture.directories.updateVersionTempPath, fixture.directories.backupVersionPath] {
+            try Data("leftover".utf8).write(to: URL(fileURLWithPath: path))
+        }
+        var verified: [(String, String)] = []
+        var launchctlCalls: [HIDHelperLaunchctlAction] = []
+        let environment = HIDHelperPrivilegedEnvironment(
+            expectedOwnerUID: geteuid(), expectedOwnerGID: getegid(),
+            verifyCode: { path, requirement in
+                verified.append((path, requirement))
+                return true
+            },
+            runLaunchctl: { action, _ in launchctlCalls.append(action); return 0 },
+            spawnWatchdog: { _ in true }
+        )
+        let installer = HIDHelperPrivilegedInstaller(directories: fixture.directories, environment: environment)
+        XCTAssertNil(installer.uninstall())
+        XCTAssertTrue(verified.isEmpty, "uninstall must not trust or require the abnormal installed helper identity")
+        XCTAssertEqual(launchctlCalls, [.bootout])
+        for path in [fixture.directories.helperPath, fixture.directories.plistPath,
+                     fixture.directories.versionPath, fixture.directories.updateStagingPath,
+                     fixture.directories.updateBackupPath, fixture.directories.updateBackupVersionPath,
+                     fixture.directories.updatePendingPath, fixture.directories.updateVersionTempPath,
+                     fixture.directories.backupHelperPath, fixture.directories.backupPlistPath,
+                     fixture.directories.backupVersionPath, fixture.directories.backupDirectory] {
+            XCTAssertFalse(FileManager.default.fileExists(atPath: path), path)
+        }
+        XCTAssertEqual(try String(contentsOf: target, encoding: .utf8), "target",
+                       "uninstall only removes the symlink, never the link target")
+    }
+
+    private struct InstallerFakeCandidateVerifier: HIDHelperCandidateSignatureVerifying {
+        func verifyCandidate(atPath path: String) -> Bool { !path.isEmpty }
+    }
+
+    private func updatePaths(_ directories: HIDHelperPrivilegedDirectories) -> HIDHelperUpdatePaths {
+        HIDHelperUpdatePaths(
+            installedHelper: directories.helperPath,
+            versionMarker: directories.versionPath,
+            stagingHelper: directories.updateStagingPath,
+            backupHelper: directories.updateBackupPath,
+            versionTemp: directories.updateVersionTempPath,
+            daemonPlist: directories.plistPath,
+            backupVersion: directories.updateBackupVersionPath,
+            pendingMarker: directories.updatePendingPath
+        )
+    }
+
+    func testProtectedAdminUpdateLeavesPendingBackupForConfirmationAndCleansUp() throws {
+        var spawned: [String] = []
+        let fixture = try makeInstallFixture()
+        defer { try? FileManager.default.removeItem(at: fixture.root) }
+        try precreateOldInstall(fixture)
+        let oldHelper = try Data(contentsOf: URL(fileURLWithPath: fixture.directories.helperPath))
+        let environment = HIDHelperPrivilegedEnvironment(
+            expectedOwnerUID: geteuid(), expectedOwnerGID: getegid(),
+            verifyCode: { path, _ in !path.isEmpty },
+            runLaunchctl: { _, _ in 0 },
+            spawnWatchdog: { path in spawned.append(path); return true }
+        )
+        let installer = HIDHelperPrivilegedInstaller(directories: fixture.directories, environment: environment)
+        XCTAssertNil(installer.install(appPath: fixture.app.path, certificateSHA1: fixture.cert,
+                                       expectedVersion: fixture.version, expectedHelperSHA256: fixture.hash))
+        XCTAssertEqual(spawned, [fixture.directories.updateBackupPath])
+        let paths = updatePaths(fixture.directories)
+        XCTAssertTrue(HIDHelperPendingUpdateStore.hasPending(paths))
+        XCTAssertEqual(try Data(contentsOf: URL(fileURLWithPath: paths.backupHelper)), oldHelper)
+        XCTAssertEqual(try String(contentsOfFile: paths.backupVersion, encoding: .utf8), "12511\n")
+        XCTAssertEqual(try Data(contentsOf: URL(fileURLWithPath: paths.installedHelper)), fixture.helperData)
+        let updater = HIDHelperFileUpdater(paths: paths, currentVersion: fixture.version,
+                                           verifier: InstallerFakeCandidateVerifier())
+        XCTAssertEqual(updater.confirmPendingUpdateIfHealthy(), .confirmed)
+        XCTAssertFalse(HIDHelperPendingUpdateStore.hasPending(paths))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: paths.backupHelper))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: paths.backupVersion))
+        XCTAssertEqual(try String(contentsOfFile: paths.versionMarker, encoding: .utf8),
+                       fixture.version + "\n")
+    }
+
+    func testProtectedAdminUpdateRollsBackWhenNewHelperNeverStartsAndSerializesRepeats() throws {
+        var spawned: [String] = []
+        let fixture = try makeInstallFixture()
+        defer { try? FileManager.default.removeItem(at: fixture.root) }
+        try precreateOldInstall(fixture)
+        let oldHelper = try Data(contentsOf: URL(fileURLWithPath: fixture.directories.helperPath))
+        let oldVersion = try Data(contentsOf: URL(fileURLWithPath: fixture.directories.versionPath))
+        let environment = HIDHelperPrivilegedEnvironment(
+            expectedOwnerUID: geteuid(), expectedOwnerGID: getegid(),
+            verifyCode: { path, _ in !path.isEmpty },
+            runLaunchctl: { _, _ in 0 },
+            spawnWatchdog: { path in spawned.append(path); return true }
+        )
+        let installer = HIDHelperPrivilegedInstaller(directories: fixture.directories, environment: environment)
+        XCTAssertNil(installer.install(appPath: fixture.app.path, certificateSHA1: fixture.cert,
+                                       expectedVersion: fixture.version, expectedHelperSHA256: fixture.hash))
+        let paths = updatePaths(fixture.directories)
+        XCTAssertTrue(HIDHelperPendingUpdateStore.hasPending(paths))
+        // Duplicate update while pending is active must be rejected without
+        // spawning a second watchdog or replacing the pending backup.
+        XCTAssertEqual(installer.install(appPath: fixture.app.path, certificateSHA1: fixture.cert,
+                                         expectedVersion: fixture.version, expectedHelperSHA256: fixture.hash),
+                       .updateInProgress)
+        XCTAssertEqual(spawned.count, 1)
+        // New helper cannot start: the detached watchdog's rollback path
+        // restores the old helper/version and clears pending artifacts.
+        XCTAssertTrue(HIDHelperPendingUpdateStore.rollback(paths))
+        XCTAssertEqual(try Data(contentsOf: URL(fileURLWithPath: paths.installedHelper)), oldHelper)
+        XCTAssertEqual(try Data(contentsOf: URL(fileURLWithPath: paths.versionMarker)), oldVersion)
+        XCTAssertFalse(HIDHelperPendingUpdateStore.hasPending(paths))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: paths.backupHelper))
+        // Repeated rollback is harmless and does not delete the restored helper.
+        XCTAssertFalse(HIDHelperPendingUpdateStore.rollback(paths))
+        XCTAssertEqual(try Data(contentsOf: URL(fileURLWithPath: paths.installedHelper)), oldHelper)
+    }
+
+    func testProtectedAdminUpdateAbortsBeforeReplacementWhenWatchdogSpawnFails() throws {
+        let fixture = try makeInstallFixture()
+        defer { try? FileManager.default.removeItem(at: fixture.root) }
+        try precreateOldInstall(fixture)
+        let oldHelper = try Data(contentsOf: URL(fileURLWithPath: fixture.directories.helperPath))
+        let oldVersion = try Data(contentsOf: URL(fileURLWithPath: fixture.directories.versionPath))
+        var launchctlActions: [HIDHelperLaunchctlAction] = []
+        let environment = HIDHelperPrivilegedEnvironment(
+            expectedOwnerUID: geteuid(), expectedOwnerGID: getegid(),
+            verifyCode: { path, _ in !path.isEmpty },
+            runLaunchctl: { action, _ in launchctlActions.append(action); return 0 },
+            spawnWatchdog: { _ in false }
+        )
+        let installer = HIDHelperPrivilegedInstaller(directories: fixture.directories, environment: environment)
+        XCTAssertEqual(installer.install(appPath: fixture.app.path, certificateSHA1: fixture.cert,
+                                         expectedVersion: fixture.version, expectedHelperSHA256: fixture.hash),
+                       .protectionFailed)
+        XCTAssertEqual(try Data(contentsOf: URL(fileURLWithPath: fixture.directories.helperPath)), oldHelper)
+        XCTAssertEqual(try Data(contentsOf: URL(fileURLWithPath: fixture.directories.versionPath)), oldVersion)
+        XCTAssertTrue(launchctlActions.isEmpty)
+        XCTAssertFalse(HIDHelperPendingUpdateStore.hasPending(updatePaths(fixture.directories)))
+    }
+
+    func testProtectedAdminUpdateSkipsUntrustedOldHelperBackup() throws {
+        let fixture = try makeInstallFixture()
+        defer { try? FileManager.default.removeItem(at: fixture.root) }
+        try precreateOldInstall(fixture)
+        let oldHelperBytes = try Data(contentsOf: URL(fileURLWithPath: fixture.directories.helperPath))
+        var spawnCalls = 0
+        let environment = HIDHelperPrivilegedEnvironment(
+            expectedOwnerUID: geteuid(), expectedOwnerGID: getegid(),
+            verifyCode: { path, _ in
+                guard path == fixture.directories.helperPath,
+                      let data = try? Data(contentsOf: URL(fileURLWithPath: path)) else { return true }
+                return data != oldHelperBytes
+            },
+            runLaunchctl: { _, _ in 0 },
+            spawnWatchdog: { _ in spawnCalls += 1; return true }
+        )
+        let installer = HIDHelperPrivilegedInstaller(directories: fixture.directories, environment: environment)
+        XCTAssertNil(installer.install(appPath: fixture.app.path, certificateSHA1: fixture.cert,
+                                       expectedVersion: fixture.version, expectedHelperSHA256: fixture.hash))
+        XCTAssertEqual(spawnCalls, 0)
+        XCTAssertFalse(HIDHelperPendingUpdateStore.hasPending(updatePaths(fixture.directories)))
+        XCTAssertEqual(try Data(contentsOf: URL(fileURLWithPath: fixture.directories.helperPath)), fixture.helperData)
+    }
+
+    func testProtectedAdminUpdateWatchdogTimeoutRestoresOldHelperAndCleansArtifacts() throws {
+        let fixture = try makeInstallFixture()
+        defer { try? FileManager.default.removeItem(at: fixture.root) }
+        try precreateOldInstall(fixture)
+        let oldHelper = try Data(contentsOf: URL(fileURLWithPath: fixture.directories.helperPath))
+        let oldVersion = try Data(contentsOf: URL(fileURLWithPath: fixture.directories.versionPath))
+        let installer = HIDHelperPrivilegedInstaller(directories: fixture.directories, environment: fixture.environment)
+        XCTAssertNil(installer.install(appPath: fixture.app.path, certificateSHA1: fixture.cert,
+                                       expectedVersion: fixture.version, expectedHelperSHA256: fixture.hash))
+        let paths = updatePaths(fixture.directories)
+        var now: TimeInterval = 0
+        var logs: [String] = []
+        HIDHelperRollbackWatchdog.run(paths: paths, timeout: 15, pollInterval: 1,
+                                      now: { now }, sleep: { now += $0 },
+                                      log: { logs.append($0) })
+        XCTAssertEqual(try Data(contentsOf: URL(fileURLWithPath: paths.installedHelper)), oldHelper)
+        XCTAssertEqual(try Data(contentsOf: URL(fileURLWithPath: paths.versionMarker)), oldVersion)
+        XCTAssertFalse(HIDHelperPendingUpdateStore.hasPending(paths))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: paths.backupHelper))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: paths.backupVersion))
+        XCTAssertTrue(logs.contains("[HID-HELPER] update rolled back reason=healthTimeout"))
+        XCTAssertEqual(now, 15)
+    }
+
+    func testProtectedAdminUpdateHealthRejectionRestoresOldHelper() throws {
+        let fixture = try makeInstallFixture()
+        defer { try? FileManager.default.removeItem(at: fixture.root) }
+        try precreateOldInstall(fixture)
+        let oldHelper = try Data(contentsOf: URL(fileURLWithPath: fixture.directories.helperPath))
+        let oldVersion = try Data(contentsOf: URL(fileURLWithPath: fixture.directories.versionPath))
+        let installer = HIDHelperPrivilegedInstaller(directories: fixture.directories, environment: fixture.environment)
+        XCTAssertNil(installer.install(appPath: fixture.app.path, certificateSHA1: fixture.cert,
+                                       expectedVersion: fixture.version, expectedHelperSHA256: fixture.hash))
+        let paths = updatePaths(fixture.directories)
+        // New helper starts but fails its health check before confirmation.
+        try Data("tampered-new-helper".utf8).write(to: URL(fileURLWithPath: paths.installedHelper))
+        let updater = HIDHelperFileUpdater(paths: paths, currentVersion: fixture.version,
+                                           verifier: InstallerFakeCandidateVerifier())
+        XCTAssertEqual(updater.confirmPendingUpdateIfHealthy(), .rejected)
+        XCTAssertEqual(try Data(contentsOf: URL(fileURLWithPath: paths.installedHelper)), oldHelper)
+        XCTAssertEqual(try Data(contentsOf: URL(fileURLWithPath: paths.versionMarker)), oldVersion)
+        XCTAssertFalse(HIDHelperPendingUpdateStore.hasPending(paths))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: paths.backupHelper))
+    }
+
+    func testProtectedAdminUpdateConcurrentRollbackIsSerializedAndIdempotent() throws {
+        let fixture = try makeInstallFixture()
+        defer { try? FileManager.default.removeItem(at: fixture.root) }
+        try precreateOldInstall(fixture)
+        let oldHelper = try Data(contentsOf: URL(fileURLWithPath: fixture.directories.helperPath))
+        let installer = HIDHelperPrivilegedInstaller(directories: fixture.directories, environment: fixture.environment)
+        XCTAssertNil(installer.install(appPath: fixture.app.path, certificateSHA1: fixture.cert,
+                                       expectedVersion: fixture.version, expectedHelperSHA256: fixture.hash))
+        let paths = updatePaths(fixture.directories)
+        let group = DispatchGroup()
+        let queue = DispatchQueue(label: "keyline.install.rollback", attributes: .concurrent)
+        let lock = NSLock()
+        var results: [Bool] = []
+        for _ in 0..<2 {
+            queue.async(group: group) {
+                let result = HIDHelperPendingUpdateStore.rollback(paths)
+                lock.lock(); results.append(result); lock.unlock()
+            }
+        }
+        group.wait()
+        XCTAssertEqual(results.filter { $0 }.count, 1)
+        XCTAssertEqual(results.count, 2)
+        XCTAssertEqual(try Data(contentsOf: URL(fileURLWithPath: paths.installedHelper)), oldHelper)
+        XCTAssertFalse(HIDHelperPendingUpdateStore.hasPending(paths))
     }
 }

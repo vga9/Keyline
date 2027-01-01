@@ -2,6 +2,7 @@ import Darwin
 import Foundation
 import KeylineHIDProtocol
 import Security
+import KeylineHIDHelperCore
 
 public enum HIDHelperLaunchctlAction: Equatable {
     case bootout
@@ -26,6 +27,8 @@ public enum HIDHelperPrivilegedInstallError: String, Equatable {
     case bootstrapFailed
     case rollbackFailed
     case uninstallFailed
+    case updateInProgress
+    case protectionFailed
 }
 
 public struct HIDHelperPrivilegedDirectories: Equatable {
@@ -68,17 +71,20 @@ public struct HIDHelperPrivilegedEnvironment {
     public var expectedOwnerGID: gid_t
     public var verifyCode: (String, String) -> Bool
     public var runLaunchctl: (HIDHelperLaunchctlAction, String) -> Int32
+    public var spawnWatchdog: (String) -> Bool
     public var log: (String) -> Void
 
     public init(expectedOwnerUID: uid_t,
                 expectedOwnerGID: gid_t,
                 verifyCode: @escaping (String, String) -> Bool,
                 runLaunchctl: @escaping (HIDHelperLaunchctlAction, String) -> Int32,
+                spawnWatchdog: @escaping (String) -> Bool,
                 log: @escaping (String) -> Void = { _ in }) {
         self.expectedOwnerUID = expectedOwnerUID
         self.expectedOwnerGID = expectedOwnerGID
         self.verifyCode = verifyCode
         self.runLaunchctl = runLaunchctl
+        self.spawnWatchdog = spawnWatchdog
         self.log = log
     }
 
@@ -87,7 +93,8 @@ public struct HIDHelperPrivilegedEnvironment {
             expectedOwnerUID: 0,
             expectedOwnerGID: 0,
             verifyCode: HIDHelperPrivilegedInstaller.verifyCodeSignature,
-            runLaunchctl: HIDHelperPrivilegedInstaller.runLaunchctl
+            runLaunchctl: HIDHelperPrivilegedInstaller.runLaunchctl,
+            spawnWatchdog: { HIDHelperWatchdogProcess.spawn(executablePath: $0) }
         )
     }
 
@@ -98,7 +105,8 @@ public struct HIDHelperPrivilegedEnvironment {
             expectedOwnerUID: geteuid(),
             expectedOwnerGID: getegid(),
             verifyCode: verifyCode,
-            runLaunchctl: runLaunchctl
+            runLaunchctl: runLaunchctl,
+            spawnWatchdog: { _ in true }
         ))
     }
 }
@@ -149,6 +157,15 @@ public struct HIDHelperPrivilegedInstaller {
               ensureDirectory(directories.daemonDirectory) else {
             log("install rejected reason=directory")
             return .directoryUnsafe
+        }
+        guard let lockFD = acquireDirectoryLock(directories.helperDirectory) else {
+            log("install rejected reason=lock")
+            return .protectionFailed
+        }
+        defer { releaseDirectoryLock(lockFD) }
+        if HIDHelperPendingUpdateStore.hasPending(updatePaths) {
+            log("install rejected reason=pendingUpdate")
+            return .updateInProgress
         }
 
         guard var staging = makeStagingDirectory() else {
@@ -236,6 +253,22 @@ public struct HIDHelperPrivilegedInstaller {
         case .copied: hadOldVersion = true
         }
 
+        let protectableOldVersion: String? = hadOldHelper && hadOldPlist && hadOldVersion
+            ? verifiedOldHelperVersion(helperRequirement: helperRequirement)
+            : nil
+        var protectedUpdate = false
+        cleanupUpdaterLeftovers()
+        if let oldVersion = protectableOldVersion {
+            guard prepareProtectedUpdate(oldVersion: oldVersion,
+                                         helperRequirement: helperRequirement,
+                                         expectedVersion: expectedVersion,
+                                         expectedSHA256: sha) else {
+                log("install rejected reason=protection")
+                return .protectionFailed
+            }
+            protectedUpdate = true
+        }
+
         _ = environment.runLaunchctl(.bootout, "system/" + HIDHelperConstants.machServiceName)
 
         var replacedHelper = false
@@ -256,7 +289,10 @@ public struct HIDHelperPrivilegedInstaller {
                 _ = environment.runLaunchctl(.bootstrap, directories.plistPath)
                 _ = environment.runLaunchctl(.kickstart, "system/" + HIDHelperConstants.machServiceName)
             }
-            if ok { _ = removeBackupDirectory() }
+            if ok {
+                if protectedUpdate { cleanupUpdaterLeftovers() }
+                _ = removeBackupDirectory()
+            }
             return ok
         }
 
@@ -293,9 +329,17 @@ public struct HIDHelperPrivilegedInstaller {
             return ok ? .bootstrapFailed : .rollbackFailed
         }
 
-        cleanupUpdaterLeftovers()
-        _ = removeBackupDirectory()
-        log("install completed")
+        if protectedUpdate {
+            // The new helper confirms the pending journal and cleans these
+            // artifacts after its own startup health check. If it never
+            // starts, the detached watchdog restores the old helper.
+            _ = removeBackupDirectory()
+            log("install completed protected")
+        } else {
+            cleanupUpdaterLeftovers()
+            _ = removeBackupDirectory()
+            log("install completed")
+        }
         return nil
     }
 
@@ -313,6 +357,13 @@ public struct HIDHelperPrivilegedInstaller {
             log("uninstall rejected reason=daemonDirectoryOwner")
             return .directoryUnsafe
         }
+        let helperDirectoryExists = pathExists(directories.helperDirectory)
+        let lockFD = helperDirectoryExists ? acquireDirectoryLock(directories.helperDirectory) : nil
+        if helperDirectoryExists && lockFD == nil {
+            log("uninstall rejected reason=lock")
+            return .uninstallFailed
+        }
+        defer { if let lockFD { releaseDirectoryLock(lockFD) } }
         _ = environment.runLaunchctl(.bootout, "system/" + HIDHelperConstants.machServiceName)
         var ok = true
         for path in [
@@ -340,6 +391,96 @@ public struct HIDHelperPrivilegedInstaller {
     private struct Staging {
         let path: String
         var tempPlist: String?
+    }
+
+    private var updatePaths: HIDHelperUpdatePaths {
+        HIDHelperUpdatePaths(
+            installedHelper: directories.helperPath,
+            versionMarker: directories.versionPath,
+            stagingHelper: directories.updateStagingPath,
+            backupHelper: directories.updateBackupPath,
+            versionTemp: directories.updateVersionTempPath,
+            daemonPlist: directories.plistPath,
+            backupVersion: directories.updateBackupVersionPath,
+            pendingMarker: directories.updatePendingPath
+        )
+    }
+
+    private func acquireDirectoryLock(_ path: String) -> Int32? {
+        let fd = path.withCString { open($0, O_RDONLY | O_DIRECTORY | O_CLOEXEC) }
+        guard fd >= 0 else { return nil }
+        while flock(fd, LOCK_EX) != 0 {
+            if errno == EINTR { continue }
+            close(fd)
+            return nil
+        }
+        return fd
+    }
+
+    private func releaseDirectoryLock(_ fd: Int32) {
+        _ = flock(fd, LOCK_UN)
+        close(fd)
+    }
+
+    /// The old helper may only be used as the rollback watchdog when it is a
+    /// root-owned fixed-location executable that still satisfies the helper's
+    /// pinned signing identity and self-describes a valid build marker.
+    private func verifiedOldHelperVersion(helperRequirement: String) -> String? {
+        guard let helperInfo = regularInfo(directories.helperPath),
+              helperInfo.uid == environment.expectedOwnerUID,
+              helperInfo.gid == environment.expectedOwnerGID,
+              helperInfo.mode == 0o755,
+              let plistInfo = regularInfo(directories.plistPath),
+              plistInfo.uid == environment.expectedOwnerUID,
+              plistInfo.gid == environment.expectedOwnerGID,
+              plistInfo.mode == 0o644,
+              let versionInfo = regularInfo(directories.versionPath),
+              versionInfo.uid == environment.expectedOwnerUID,
+              versionInfo.gid == environment.expectedOwnerGID,
+              versionInfo.mode == 0o644,
+              let plistData = readRegularFile(path: directories.plistPath, maxBytes: 64 * 1024),
+              HIDHelperPlistPolicy.validateExpectedBytes(plistData),
+              let versionData = readRegularFile(path: directories.versionPath, maxBytes: 128),
+              let versionText = String(data: versionData, encoding: .utf8) else { return nil }
+        let version = versionText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard HIDHelperVersion.isValid(version),
+              HIDHelperVersion.isAtLeast(version, "12510"),
+              let inspection = HIDHelperBinaryIdentity.inspect(path: directories.helperPath),
+              inspection.markerVersion == version,
+              inspection.isARM64Executable,
+              environment.verifyCode(directories.helperPath, helperRequirement) else { return nil }
+        return version
+    }
+
+    private func prepareProtectedUpdate(oldVersion: String,
+                                        helperRequirement: String,
+                                        expectedVersion: String,
+                                        expectedSHA256: String) -> Bool {
+        // Caller holds the helper directory lock and has checked no pending
+        // journal exists.
+        guard copyRegularFile(source: directories.helperPath,
+                              destination: directories.updateBackupPath,
+                              mode: 0o755),
+              let backupInfo = regularInfo(directories.updateBackupPath),
+              backupInfo.uid == environment.expectedOwnerUID,
+              backupInfo.gid == environment.expectedOwnerGID,
+              backupInfo.mode == 0o755,
+              let backupInspection = HIDHelperBinaryIdentity.inspect(path: directories.updateBackupPath),
+              backupInspection.markerVersion == oldVersion,
+              backupInspection.isARM64Executable,
+              environment.verifyCode(directories.updateBackupPath, helperRequirement),
+              writeExclusiveFile(path: directories.updateBackupVersionPath,
+                                 data: Data((oldVersion + "\n").utf8),
+                                 mode: 0o644),
+              fsyncDirectory(directories.helperDirectory),
+              HIDHelperPendingUpdateStore.writeJournal(updatePaths,
+                                                       version: expectedVersion,
+                                                       sha256: expectedSHA256),
+              environment.spawnWatchdog(directories.updateBackupPath) else {
+            cleanupUpdaterLeftovers()
+            return false
+        }
+        return true
     }
 
     // MARK: Verification

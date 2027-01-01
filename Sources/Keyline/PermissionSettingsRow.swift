@@ -173,11 +173,23 @@ struct PrivacySettingsRow: View {
     let actionTitle: String
     var disabled = false
     let perform: () -> Void
+    var secondaryActionTitle: String? = nil
+    var secondaryDisabled = false
+    var secondaryPerform: (() -> Void)? = nil
 
     var body: some View {
         HStack(spacing: 16) {
             PrivacyRowLeading(probeID: probeID, symbol: symbol, title: title, detail: detail)
             Spacer(minLength: 8)
+            if let secondaryActionTitle, let secondaryPerform {
+                Button(L10n.key(secondaryActionTitle), action: secondaryPerform)
+                    .navigationProbe("\(probeID).secondaryAction")
+                    .buttonStyle(.bordered).controlSize(.small)
+                    .disabled(secondaryDisabled)
+                    .fixedSize()
+                    .accessibilityLabel(Text(L10n.key(secondaryActionTitle)))
+                    .privacyLayoutProbe("\(probeID).secondaryAction")
+            }
             PrivacyStatusActionButton(status: status, title: actionTitle,
                                       disabled: disabled, probeID: probeID, perform: perform)
         }

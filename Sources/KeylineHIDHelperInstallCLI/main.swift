@@ -34,6 +34,7 @@ if let testRoot {
         expectedOwnerGID: getegid(),
         verifyCode: { _, _ in true },
         runLaunchctl: { _, _ in 0 },
+        spawnWatchdog: { _ in true },
         log: { message in FileHandle.standardError.write(Data((message + "\n").utf8)) }
     )
 } else {

@@ -1,6 +1,18 @@
+import Darwin
 import Foundation
 import Combine
 import CoreGraphics
+
+struct SchemeBackupCandidate: Identifiable, Equatable {
+    enum Origin: Equatable {
+        case preferenceKey(String)
+        case file(URL)
+    }
+    let id: String
+    let name: String
+    let data: Data
+    let origin: Origin
+}
 
 @MainActor
 final class RemoteSchemeStore: ObservableObject {
@@ -9,7 +21,7 @@ final class RemoteSchemeStore: ObservableObject {
     @Published private var archive = RemoteSchemeArchive(schemes: [])
     var schemes: [RemoteScheme] { archive.schemes }
     @Published private(set) var error: String?
-    private var loadFailureReason: String?
+    @Published private var loadFailureReason: String?
     var loadError: String? {
         loadFailureReason.map {
             String(format: L10n.key("无法读取方案，原始数据已保留：%@"), L10n.key($0))
@@ -21,52 +33,205 @@ final class RemoteSchemeStore: ObservableObject {
     var onWillChange: (() -> Void)?
     var onDidChange: (() -> Void)?
     private var history: [RemoteSchemeArchive] = []
+    private let defaults: UserDefaults
+    private let preferenceDomain: String
     private let persist: (Data) throws -> Void
+    private let backup: ((Data) throws -> Void)?
+    private let backupDirectory: URL?
     private var readOnly = false
+    private var startedWithoutStoredLibrary = false
 
     init(defaults: UserDefaults = .standard,
          preferenceDomain: String = Bundle.main.bundleIdentifier ?? ProcessInfo.processInfo.processName,
-         persist: ((Data) throws -> Void)? = nil, backup: ((Data) throws -> Void)? = nil) {
+         persist: ((Data) throws -> Void)? = nil, backup: ((Data) throws -> Void)? = nil,
+         backupDirectory: URL? = nil) {
+        self.defaults = defaults
+        self.preferenceDomain = preferenceDomain
+        self.backup = backup
+        self.backupDirectory = backupDirectory ?? (defaults === UserDefaults.standard ? SchemeArchiveCodec.backupDirectory : nil)
         self.persist = persist ?? {
             defaults.set($0, forKey: Self.storageKey)
         }
         do {
-            if let stored = defaults.object(forKey: Self.storageKey) {
-                guard let data = stored as? Data else { throw SchemeStoreError.invalid("方案数据类型无效") }
-                let result = try SchemeArchiveCodec.decodeLibrary(data)
-                if result.requiresRewrite {
-                    let canonicalData = try SchemeArchiveCodec.encodeLibrary(result.archive)
-                    if let backup { try backup(data) }
-                    else { try SchemeArchiveCodec.preserveOriginal(data, defaults: defaults) }
-                    try self.persist(canonicalData)
-                } else {
-                    try Self.validate(result.archive, requireGlobal: true)
-                }
-                archive = result.archive
-                normalizationNotices = result.notices
-            } else {
-                // Registered or unrelated preferences cannot make a fresh install a migration.
-                let domain = defaults.persistentDomain(forName: preferenceDomain) ?? [:]
-                let result: SchemeArchiveRead
-                if SchemeArchiveCodec.hasPreSchemePreferences(in: domain) {
-                    result = SchemeArchiveCodec.readPreSchemePreferences(defaults: defaults)
-                } else {
-                    result = SchemeArchiveRead(archive: .starter(enabled: .global, bindings: Self.defaultBindings(preset:)),
-                                               requiresRewrite: false, notices: [])
-                }
-                try self.persist(SchemeArchiveCodec.encodeLibrary(result.archive))
-                archive = result.archive
-                normalizationNotices = result.notices
-            }
+            try loadInitialFromStorage()
         } catch {
-            // Never silently replace a damaged/newer library with defaults.
-            if error is DecodingError {
-                loadFailureReason = "方案文件损坏或无法解析"
+            recordLoadFailure(error)
+        }
+    }
+
+    private func loadInitialFromStorage() throws {
+        if let stored = defaults.object(forKey: Self.storageKey) {
+            try loadStoredLibrary(stored)
+        } else {
+            startedWithoutStoredLibrary = true
+            try initializeStarterLibrary()
+            startedWithoutStoredLibrary = false
+        }
+    }
+
+    private func initializeStarterLibrary() throws {
+        // Registered or unrelated preferences cannot make a fresh install a migration.
+        let domain = defaults.persistentDomain(forName: preferenceDomain) ?? [:]
+        let result: SchemeArchiveRead
+        if SchemeArchiveCodec.hasPreSchemePreferences(in: domain) {
+            result = SchemeArchiveCodec.readPreSchemePreferences(defaults: defaults)
+        } else {
+            result = SchemeArchiveRead(archive: .starter(enabled: .global, bindings: Self.defaultBindings(preset:)),
+                                       requiresRewrite: false, notices: [])
+        }
+        try self.persist(SchemeArchiveCodec.encodeLibrary(result.archive))
+        archive = result.archive
+        normalizationNotices = result.notices
+    }
+
+    private func loadStoredLibrary(_ stored: Any) throws {
+        guard let data = stored as? Data else { throw SchemeStoreError.invalid("方案数据类型无效") }
+        let result = try SchemeArchiveCodec.decodeLibrary(data)
+        if result.requiresRewrite {
+            let canonicalData = try SchemeArchiveCodec.encodeLibrary(result.archive)
+            if let backup { try backup(data) }
+            else { try SchemeArchiveCodec.preserveOriginal(data, defaults: defaults) }
+            try self.persist(canonicalData)
+        } else {
+            try Self.validate(result.archive, requireGlobal: true)
+        }
+        archive = result.archive
+        normalizationNotices = result.notices
+    }
+
+    private func recordLoadFailure(_ error: Error) {
+        // Never silently replace a damaged/newer library with defaults.
+        if error is DecodingError {
+            loadFailureReason = "方案文件损坏或无法解析"
+        } else {
+            loadFailureReason = (error as? SchemeStoreError)?.localizedDescription ?? "无法备份或保存方案库"
+        }
+        self.error = loadError
+        readOnly = true
+    }
+
+    /// Re-reads the stored library after an explicit user retry. Never writes
+    /// or replaces the original bytes when the library is still unreadable.
+    @discardableResult
+    func retryLoad() -> Bool {
+        do {
+            if let stored = defaults.object(forKey: Self.storageKey) {
+                try loadStoredLibrary(stored)
+                startedWithoutStoredLibrary = false
+            } else if startedWithoutStoredLibrary {
+                try initializeStarterLibrary()
+                startedWithoutStoredLibrary = false
             } else {
-                loadFailureReason = (error as? SchemeStoreError)?.localizedDescription ?? "无法备份或保存方案库"
+                throw SchemeStoreError.invalid("未找到方案数据")
             }
-            self.error = loadError
-            readOnly = true
+            loadFailureReason = nil
+            readOnly = false
+            error = nil
+            history = []
+            canUndo = false
+            revision += 1
+            onDidChange?()
+            return true
+        } catch {
+            recordLoadFailure(error)
+            return false
+        }
+    }
+
+    /// Only fully decodable, valid backups (including older schemas that
+    /// migrate cleanly) are offered for explicit recovery.
+    func availableBackups() -> [SchemeBackupCandidate] {
+        var candidates: [SchemeBackupCandidate] = []
+        let keys = defaults.dictionaryRepresentation().keys
+            .filter { $0.hasPrefix("remoteSchemes.beforeV") || $0.hasPrefix("remoteSchemes.recovery.") }
+            .sorted(by: >)
+        for key in keys {
+            guard let data = defaults.data(forKey: key) else { continue }
+            candidates.append(SchemeBackupCandidate(id: "preference:\(key)", name: key,
+                                                    data: data, origin: .preferenceKey(key)))
+        }
+        if let directory = backupDirectory {
+            let keys: Set<URLResourceKey> = [.isRegularFileKey, .isSymbolicLinkKey, .contentModificationDateKey]
+            let files = (try? FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: Array(keys),
+                                                                      options: [.skipsHiddenFiles])) ?? []
+            let sorted = files.compactMap { url -> (URL, Date)? in
+                guard url.lastPathComponent.hasPrefix("schemes-before-keyline-"),
+                      url.pathExtension == "json",
+                      let values = try? url.resourceValues(forKeys: keys),
+                      values.isRegularFile == true, values.isSymbolicLink != true else { return nil }
+                return (url, values.contentModificationDate ?? .distantPast)
+            }.sorted { $0.1 > $1.1 }
+            for (url, _) in sorted.prefix(20) {
+                var info = stat()
+                guard url.path.withCString({ lstat($0, &info) }) == 0,
+                      (info.st_mode & S_IFMT) == S_IFREG,
+                      info.st_size > 0, info.st_size <= off_t(SchemeArchiveCodec.maximumLibrarySize),
+                      let data = try? Data(contentsOf: url) else { continue }
+                candidates.append(SchemeBackupCandidate(id: "file:\(url.path)", name: url.lastPathComponent,
+                                                        data: data, origin: .file(url)))
+            }
+        }
+        return candidates.filter { (try? decodeBackup($0.data)) != nil }
+    }
+
+    private func decodeBackup(_ data: Data) throws -> SchemeArchiveRead {
+        let result = try SchemeArchiveCodec.decodeLibrary(data)
+        _ = try SchemeArchiveCodec.encodeLibrary(result.archive)
+        return result
+    }
+
+    /// Explicit recovery from a verified backup. The unreadable original is
+    /// backed up first under a new unique name/key; any failure leaves the
+    /// original bytes and read-only state untouched.
+    @discardableResult
+    func restoreBackup(_ candidate: SchemeBackupCandidate) -> Bool {
+        guard readOnly else {
+            error = "当前方案库可正常读取，无需恢复备份"
+            return false
+        }
+        do {
+            let restored = try decodeBackup(candidate.data)
+            let canonicalData = try SchemeArchiveCodec.encodeLibrary(restored.archive)
+            try preserveCurrentBeforeRecovery()
+            try persist(canonicalData)
+            archive = restored.archive
+            normalizationNotices = restored.notices
+            loadFailureReason = nil
+            readOnly = false
+            error = nil
+            history = []
+            canUndo = false
+            revision += 1
+            onDidChange?()
+            return true
+        } catch {
+            self.error = "恢复备份失败，原始数据已保留。"
+            return false
+        }
+    }
+
+    private func preserveCurrentBeforeRecovery() throws {
+        guard let stored = defaults.object(forKey: Self.storageKey) else { return }
+        guard let data = stored as? Data else {
+            throw SchemeStoreError.persistence("原始方案数据类型无法备份")
+        }
+        if let backup {
+            try backup(data)
+            return
+        }
+        if let directory = backupDirectory {
+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+            let url = directory.appendingPathComponent("schemes-recovery-backup-\(UUID().uuidString).json")
+            try data.write(to: url, options: [.withoutOverwriting])
+        } else {
+            var key = "remoteSchemes.recovery.\(UUID().uuidString)"
+            while defaults.object(forKey: key) != nil {
+                key = "remoteSchemes.recovery.\(UUID().uuidString)"
+            }
+            defaults.set(data, forKey: key)
+            guard defaults.data(forKey: key) == data else {
+                throw SchemeStoreError.persistence("无法备份当前方案数据")
+            }
         }
     }
 

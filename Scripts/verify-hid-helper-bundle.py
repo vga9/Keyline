@@ -23,8 +23,14 @@ if not (contents / "Info.plist").is_file():
 info = plistlib.loads((contents / "Info.plist").read_bytes())
 if info.get("CFBundleIdentifier") != "local.keyline.mac":
     raise SystemExit("Unexpected app bundle identifier")
-if str(info.get("CFBundleShortVersionString", "")) != "1.6.1":
+expected_short_version = (repo / "VERSION").read_text().strip()
+repo_info = plistlib.loads((repo / "Packaging/Info.plist").read_bytes())
+if str(repo_info.get("CFBundleShortVersionString", "")) != expected_short_version:
+    raise SystemExit("VERSION and Packaging/Info.plist short versions differ")
+if str(info.get("CFBundleShortVersionString", "")) != expected_short_version:
     raise SystemExit("Unexpected candidate short version string")
+if str(info.get("CFBundleVersion", "")) != str(repo_info.get("CFBundleVersion", "")):
+    raise SystemExit("Unexpected candidate build version")
 if not helper.is_file() or helper.is_symlink() or not (helper.stat().st_mode & 0o111):
     raise SystemExit("Missing executable helper at Contents/MacOS/KeylineHIDHelper")
 if not installer.is_file() or installer.is_symlink() or not (installer.stat().st_mode & 0o111):

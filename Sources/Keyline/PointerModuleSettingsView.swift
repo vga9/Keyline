@@ -201,7 +201,7 @@ struct PointerModuleSettingsView: View {
         guard hostAvailable else { return }
         let package: URL
         do { package = try bundledPackage() }
-        catch { failure = error.localizedDescription; return }
+        catch { failure = localizedFailure(error); return }
         busy = true; failure = nil; permission = nil
         let module = module
         let operation = Task.detached(priority: .userInitiated) {
@@ -217,7 +217,7 @@ struct PointerModuleSettingsView: View {
             case .success(.awaitingPermission(let instance)):
                 permission = .request(instance)
                 if permissionReturn == nil { openPermissionSettings(for: instance) }
-            case .failure(let error): failure = error.localizedDescription
+            case .failure(let error): failure = localizedFailure(error)
             }
         }
     }
@@ -316,7 +316,7 @@ struct PointerModuleSettingsView: View {
             let result = Result { try operation() }
             DispatchQueue.main.async {
                 busy = false; reload(checkDependency: true)
-                if hostAvailable, case .failure(let error) = result { failure = error.localizedDescription }
+                if hostAvailable, case .failure(let error) = result { failure = localizedFailure(error) }
             }
         }
     }
@@ -325,6 +325,56 @@ struct PointerModuleSettingsView: View {
             throw PointerModuleError.unsafe("This Keyline build is missing its bundled pointer module.")
         }
         return package
+    }
+
+    private static let failureKeys: [String: String] = [
+        "Module is not installed.": "模块未安装",
+        "Cannot confirm the module released its inputs. Quit Hammerspoon and retry; other scripts will not be removed.":
+            "无法确认鼠标模块已释放输入。请退出 Hammerspoon 后重试；其他脚本不会被移除。",
+        "Unsupported module package or checksum mismatch.": "模块包不受支持或校验不一致。",
+        "Module input description is missing or changed.": "模块输入说明缺失或已更改。",
+        "Package changed during inspection. Nothing was installed.": "检查期间模块包发生变化，未安装任何内容。",
+        "Unmanaged module directory already exists; nothing was overwritten.": "已存在不受管理的模块目录，未覆盖任何内容。",
+        "Existing loader needs inspection; nothing was overwritten.": "现有加载配置需要检查，未覆盖任何内容。",
+        "Update the module before loading it.": "请先更新鼠标模块再加载。",
+        "Unsupported input description.": "输入说明不受支持。",
+        "Hammerspoon is not installed.": "未安装 Hammerspoon。",
+        "The installed module does not match this Keyline build.": "已安装的鼠标模块与当前 Keyline 版本不匹配。",
+        "Hammerspoon did not acknowledge loading the Keyline module. Try again.": "Hammerspoon 未确认加载鼠标模块，请重试。",
+        "Load the Keyline module in Hammerspoon before enabling mouse control.": "请先在 Hammerspoon 中加载鼠标模块，再启用鼠标控制。",
+        "Allow Accessibility access for Hammerspoon before enabling mouse control.": "请先为 Hammerspoon 开启辅助功能权限，再启用鼠标控制。",
+        "Hammerspoon did not load the Keyline module.": "Hammerspoon 未加载鼠标模块。",
+        "Update the module before enabling it.": "请先更新鼠标模块再启用。",
+        "Invalid speed or excluded application identifier.": "移动速度或排除的应用标识无效。",
+        "The Hammerspoon session changed. Enable mouse control again.": "Hammerspoon 会话已变化，请重新启用鼠标控制。",
+        "The authorized host changed. Try again.": "已授权的 Hammerspoon 已变化，请重试。",
+        "The module did not acknowledge this operation. Conversion is not confirmed.": "鼠标模块未确认此操作，转换未生效。",
+        "Module files were modified or contain unowned files. Nothing was deleted.": "鼠标模块文件被修改或包含非本应用文件，未删除任何内容。",
+        "Input description was modified. Nothing was deleted.": "输入说明被修改，未删除任何内容。",
+        "Module loader was modified. Nothing was deleted; preserve your init.lua and inspect its module block.": "鼠标模块加载配置被修改，未删除任何内容；请保留 init.lua 并检查模块块。",
+        "Unsafe module path (symlink, unexpected type, or oversized file).": "鼠标模块路径不安全（符号链接、类型异常或文件过大）。",
+        "Another module operation is in progress. Try again.": "另一个鼠标模块操作正在进行，请重试。",
+        "Cannot lock the module directory.": "无法锁定鼠标模块目录。",
+        "This Keyline build is missing its bundled pointer module.": "当前 Keyline 构建缺少内置鼠标模块。",
+        "Hammerspoon does not have an available module-loading channel.": "Hammerspoon 没有可用的模块加载通道。",
+        "The Hammerspoon instance changed or is ambiguous. Try again.": "Hammerspoon 会话已变化或不明确，请重试。",
+        "Hammerspoon declined to quit. It was not forcibly stopped.": "Hammerspoon 拒绝退出，未被强制终止。",
+        "Hammerspoon did not quit on time. It was not forcibly stopped.": "Hammerspoon 未按时退出，未被强制终止。",
+        "The Hammerspoon operation timed out.": "Hammerspoon 操作超时。",
+        "Hammerspoon did not complete the module operation. Try again.": "Hammerspoon 未完成鼠标模块操作，请重试。",
+    ]
+
+    private func localizedFailure(_ error: Error) -> String {
+        let raw = error.localizedDescription
+        let key: String
+        if let mapped = Self.failureKeys[raw] {
+            key = mapped
+        } else if raw.hasPrefix("Unsafe module path (symlink, unexpected type, or oversized file):") {
+            key = "鼠标模块路径不安全（符号链接、类型异常或文件过大）。"
+        } else {
+            key = "鼠标模块操作未完成。"
+        }
+        return L10n.key(key)
     }
 
 }

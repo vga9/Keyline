@@ -13,7 +13,7 @@ let package = Package(
     targets: [
         .target(name: "KeylineInput"),
         .target(name: "KeylineHIDProtocol"),
-        .target(name: "KeylineHIDHelperInstall", dependencies: ["KeylineHIDProtocol"]),
+        .target(name: "KeylineHIDHelperInstall", dependencies: ["KeylineHIDProtocol", "KeylineHIDHelperCore"]),
         .executableTarget(
             name: "KeylineHIDHelperInstallCLI",
             dependencies: ["KeylineHIDHelperInstall", "KeylineHIDProtocol"],

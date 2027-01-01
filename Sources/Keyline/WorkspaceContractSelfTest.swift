@@ -1,6 +1,7 @@
 #if DEBUG
 import AppKit
 import KeylineHIDHelperInstall
+import KeylineHIDProtocol
 import SwiftUI
 
 @MainActor
@@ -185,7 +186,7 @@ enum WorkspaceContractSelfTest {
         let helperControlCases: [(HIDCaptureState, HIDHelperInstallationStatus?, HelperControlState, String, String, HelperControlAction)] = [
             (.waiting, .notInstalled, .notInstalled, "未安装", "安装", .install),
             (.waiting, .current(version: "12509"), .installed, "已安装", "卸载", .uninstall),
-            (.captured, .outdated(installed: "12509", expected: "12511"), .needsUpdate, "需更新", "更新", .update),
+            (.captured, .outdated(installed: "12509", expected: HIDHelperConstants.helperVersion), .needsUpdate, "需更新", "更新", .update),
             (.waiting, .incomplete, .needsRepair, "需修复", "修复", .repair),
             (.waiting, .invalidSignature, .needsRepair, "需修复", "修复", .repair),
             (.openFailed(.helperNotInstalled), .current(version: "12509"), .notInstalled, "未安装", "安装", .install),
@@ -201,6 +202,11 @@ enum WorkspaceContractSelfTest {
                   resolved.actionTitleKey == title && resolved.action == action,
                   "helper settings control maps \(capture) / \(String(describing: installation)) to one status and action")
         }
+        check(!HelperControlState.notInstalled.offersSecondaryUninstall &&
+              !HelperControlState.installed.offersSecondaryUninstall &&
+              HelperControlState.needsRepair.offersSecondaryUninstall &&
+              HelperControlState.needsUpdate.offersSecondaryUninstall,
+              "non-current abnormal helper states expose the secondary uninstall path")
         check(PrivacySettingsLayout.groupTitle == "按键与连接" &&
               PrivacySettingsLayout.audioGroupTitle == "音频接入" &&
               PrivacySettingsLayout.audioTitle == "遥控器音频" &&

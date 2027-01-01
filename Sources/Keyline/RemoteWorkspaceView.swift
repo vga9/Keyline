@@ -42,6 +42,7 @@ struct RemoteWorkspaceView: View {
     @State private var language = AppLanguage.selected
     @SwiftUI.AppStorage("keyline.highlightButtons") private var highlightButtons = true
     @State private var fileError: String?
+    @State private var helperFailureOperation: HIDHelperAdminOperation?
     @State private var foregroundBundle: String? = RemoteSchemeRuntime.frontBundle
     init(store: RemoteSchemeStore, console: ConsoleViewModel,
          initialRemote: SupportedRemoteID = .chromecast, showSettings: Bool = false,
@@ -81,7 +82,7 @@ struct RemoteWorkspaceView: View {
                 else if let current { workbench(current) }
                 else {
                     if store.loadError != nil {
-                        SchemeLibraryRecoveryView()
+                        SchemeLibraryRecoveryView(store: store)
                             .frame(maxWidth: .infinity, maxHeight: .infinity)
                     } else {
                         ContentUnavailableView(L10n.key("选择方案"), systemImage: "rectangle.stack",
@@ -185,8 +186,18 @@ struct RemoteWorkspaceView: View {
                                 Text(L10n.key("无法完成操作")).font(.headline)
                                 Text(L10n.key(error)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                                 HStack {
+                                    if helperFailureOperation == .repair || helperFailureOperation == .update {
+                                        Button(L10n.key("卸载按键助手"), role: .destructive) {
+                                            helperFailureOperation = nil
+                                            console.performHelperAdminAction(.uninstall)
+                                            fileError = nil
+                                        }
+                                    }
                                     Spacer()
-                                    Button(L10n.key("好")) { fileError = nil }
+                                    Button(L10n.key("好")) {
+                                        helperFailureOperation = nil
+                                        fileError = nil
+                                    }
                                         .keyboardShortcut(.defaultAction)
                                         .navigationProbe("workspace.errorModal.dismiss")
                                 }
@@ -286,6 +297,7 @@ struct RemoteWorkspaceView: View {
     private func presentPendingHelperAdminFailure() {
         guard fileError == nil, let failure = console.takeHelperAdminFailure() else { return }
         fileError = failure.messageKey
+        helperFailureOperation = failure.feedback.operation
     }
     private func cancelEditOrDismissModal() {
         if editingButton != nil, fileError == nil { return } // The binding editor owns Escape.
@@ -299,7 +311,7 @@ struct RemoteWorkspaceView: View {
     private func dismissModal() {
         managementRenameSession = nil
         managingSchemes = false; showingAbout = false; showingDonation = false
-        if fileError != nil { fileError = nil }
+        if fileError != nil { fileError = nil; helperFailureOperation = nil }
         else if choosingDevice { choosingDevice = false }
         else if association != nil { association = nil }
         else { editingButton = nil }

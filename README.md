@@ -4,7 +4,7 @@ Keyline 是一款 macOS 遥控器输入工具，支持 Google Chromecast Voice R
 
 - 适用设备：Google Chromecast Voice Remote（G9N9N）
 - 系统要求：Apple silicon Mac，macOS 14.2 或更新版本
-- 当前版本：**1.6.1（build 12511）**
+- 当前版本：**1.6.2（build 12512）**
 - 官方下载页：<https://software.liruidi.top/>
 
 ## 功能特性
@@ -27,20 +27,20 @@ Keyline 是一款 macOS 遥控器输入工具，支持 Google Chromecast Voice R
 
 ## 按键助手
 
-在「设置 → 权限与隐私 → 按键与连接」的「按键助手」行点击「安装」，按系统提示输入管理员授权即可启用按键接管，无需打开终端。按钮会按状态显示「安装」「卸载」「修复」或「更新」；状态灯绿灯表示可用，黄灯表示需授权、未安装或需更新，红灯表示需修复。
+在「设置 → 权限与隐私 → 按键与连接」的「按键助手」行点击「安装」，按系统提示输入管理员授权即可启用按键接管，无需打开终端。按钮会按状态显示「安装」「卸载」「修复」或「更新」；状态灯绿灯表示可用，黄灯表示需授权、未安装或需更新，红灯表示需修复。从旧版按键助手升级时，Keyline 会通过管理员授权的受保护更新流程安装新助手，并在新助手未能启动时自动回滚到原助手。
 
 ## 可选组件
 
 以下组件均为可选，不随 Keyline 分发，需单独安装并遵循各自许可：
 
 - **遥控器音频**：[BlackHole 2ch](https://github.com/ExistentialAudio/BlackHole)。在「设置 → 设备与音频 → 音频接入」按提示安装或检查驱动，点击「启用音频」，并在目标应用中将输入设备设为 BlackHole 2ch。
-- **鼠标控制**：[Hammerspoon](https://github.com/Hammerspoon/hammerspoon/releases)。将 Hammerspoon 拖入「应用程序」并授予辅助功能权限后，在「设置 → 设备与音频 → 鼠标控制」按提示准备鼠标模块并点击「启用转换」。
+- **鼠标控制**：[Hammerspoon](https://github.com/Hammerspoon/hammerspoon/releases)。在「设置 → 设备与音频 → 鼠标控制」点击「安装 Hammerspoon」，按提示将 Hammerspoon 拖入「应用程序」并授予辅助功能权限，返回后点击「启用转换」。
 
 第三方组件与商标信息见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。
 
 ## 更新
 
-在「设置 → 通用」中点击「检查更新」可查看官方最新版本；发现新版本时会打开官方下载页。从旧版本升级时，请先退出旧版，再用新版 `Keyline.app` 替换「应用程序」中的旧版。可选组件请在各自应用中更新。
+在「设置 → 通用」中点击「检查更新」可查看官方最新版本；发现新版本时会打开官方下载页。从旧版本升级时，请先退出旧版，再用新版 `Keyline.app` 替换「应用程序」中的旧版。可选组件请在各自应用中更新。核心按键映射可离线使用；检查更新和下载可选组件需要网络。
 
 ## 隐私
 

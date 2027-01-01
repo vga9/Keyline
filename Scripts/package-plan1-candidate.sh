@@ -1,7 +1,8 @@
 #!/bin/zsh
-# Package an already signed Keyline 1.6.1 (12511) release
-# candidate as the single stable ZIP Keyline.zip. Verifies the bundle,
-# rejects signing secrets/debug artifacts in the archive, and records metadata.
+# Package an already signed Keyline release candidate matching the repository
+# VERSION and Packaging/Info.plist as the single stable ZIP Keyline.zip.
+# Verifies the bundle, rejects signing secrets/debug artifacts in the archive,
+# and records metadata.
 set -euo pipefail
 ROOT="${0:A:h:h}"
 cd "$ROOT"
@@ -20,8 +21,10 @@ plutil -lint "$APP/Contents/Library/LaunchDaemons/local.keyline.mac.hid-helper.p
 short_version=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$APP/Contents/Info.plist")
 build_version=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$APP/Contents/Info.plist")
 bundle_id=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$APP/Contents/Info.plist")
-[[ "$short_version" == "1.6.1" ]] || fail "unexpected CFBundleShortVersionString: $short_version"
-[[ "$build_version" == "12511" ]] || fail "unexpected CFBundleVersion: $build_version"
+expected_short=$(/usr/bin/tr -d '[:space:]' < "$ROOT/VERSION" 2>/dev/null) || expected_short=""
+expected_build=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$ROOT/Packaging/Info.plist" 2>/dev/null) || expected_build=""
+[[ -n "$expected_short" && "$short_version" == "$expected_short" ]] || fail "unexpected CFBundleShortVersionString: $short_version"
+[[ -n "$expected_build" && "$build_version" == "$expected_build" ]] || fail "unexpected CFBundleVersion: $build_version"
 [[ "$bundle_id" == "local.keyline.mac" ]] || fail "unexpected CFBundleIdentifier: $bundle_id"
 
 /bin/mkdir -p "$OUT_DIR"

@@ -33,6 +33,12 @@ extension HIDHelperAdminFeedback {
         case .failed(let operation, _): return operation.failureMessageKey
         }
     }
+
+    var operation: HIDHelperAdminOperation? {
+        switch self {
+        case .failed(let operation, _): return operation
+        }
+    }
 }
 
 extension HIDHelperAdminOperation {
@@ -252,7 +258,7 @@ struct SchemeManagementDialog: View {
                 }.pickerStyle(.segmented).labelsHidden()
                 editablePages
             } else {
-                SchemeLibraryRecoveryView()
+                SchemeLibraryRecoveryView(store: store)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
             feedback
@@ -340,19 +346,67 @@ struct SchemeManagementDialog: View {
 }
 
 struct SchemeLibraryRecoveryView: View {
+    @ObservedObject var store: RemoteSchemeStore
+    @State private var candidates: [SchemeBackupCandidate] = []
+    @State private var pending: SchemeBackupCandidate?
+    @State private var restoreFailed = false
+
+    private var hasBackupFile: Bool {
+        let files = (try? FileManager.default.contentsOfDirectory(atPath: SchemeArchiveCodec.backupDirectory.path)) ?? []
+        return files.contains { $0.hasPrefix("schemes-before-keyline-v") && $0.hasSuffix(".json") }
+    }
+
     var body: some View {
-        let backup = SchemeArchiveCodec.backupDirectory
-        let files = (try? FileManager.default.contentsOfDirectory(atPath: backup.path)) ?? []
-        let hasBackup = files.contains { $0.hasPrefix("schemes-before-keyline-v") && $0.hasSuffix(".json") }
         ContentUnavailableView {
             Label(L10n.key("方案库只读"), systemImage: "lock")
         } description: {
-            Text(L10n.key(hasBackup ? "可用的方案备份位于备份文件夹。" : "未找到方案备份。原方案数据仍保留在 Keyline 偏好设置中。"))
+            VStack(spacing: 8) {
+                if let loadError = store.loadError {
+                    Text(verbatim: loadError).font(.caption).foregroundStyle(.secondary)
+                        .multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
+                }
+                Text(L10n.key("可重试读取方案；恢复备份前会先验证备份并保留当前原始数据。"))
+                    .font(.caption).foregroundStyle(.secondary)
+                if restoreFailed {
+                    Text(L10n.key("恢复备份失败，原始数据已保留。"))
+                        .font(.caption).foregroundStyle(.red)
+                }
+            }
         } actions: {
-            Button(L10n.key(hasBackup ? "显示方案备份" : "显示 Keyline 支持文件夹")) {
-                let folder = hasBackup ? backup : AppStorage.applicationSupportDirectory
+            Button(L10n.key("重试读取")) {
+                restoreFailed = false
+                if !store.retryLoad() { candidates = store.availableBackups() }
+            }
+            ForEach(candidates.prefix(3)) { candidate in
+                Button {
+                    pending = candidate
+                } label: {
+                    HStack(spacing: 4) {
+                        Text(L10n.key("恢复备份"))
+                        Text(verbatim: candidate.name).lineLimit(1)
+                    }
+                }
+            }
+            Button(L10n.key(hasBackupFile ? "显示方案备份" : "显示 Keyline 支持文件夹")) {
+                let folder = hasBackupFile ? SchemeArchiveCodec.backupDirectory : AppStorage.applicationSupportDirectory
                 NSWorkspace.shared.selectFile(nil, inFileViewerRootedAtPath: folder.path)
             }
+        }
+        .onAppear { candidates = store.availableBackups() }
+        .onChange(of: store.loadError) { _, _ in candidates = store.availableBackups() }
+        .alert(L10n.key("恢复方案备份？"), isPresented: Binding(
+            get: { pending != nil },
+            set: { if !$0 { pending = nil } }
+        )) {
+            Button(L10n.key("恢复备份"), role: .destructive) {
+                guard let candidate = pending else { return }
+                pending = nil
+                restoreFailed = !store.restoreBackup(candidate)
+                candidates = restoreFailed ? store.availableBackups() : []
+            }
+            Button(L10n.key("取消"), role: .cancel) { pending = nil }
+        } message: {
+            Text(L10n.key("将先保留当前原始数据并验证所选备份；失败时不会覆盖原数据。"))
         }
     }
 }

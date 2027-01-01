@@ -92,7 +92,7 @@ final class HIDHelperProtocolTests: XCTestCase {
             .hello(sessionID: 3),
             .startCapture(sessionID: 7),
             .stopCapture(sessionID: 9),
-            .updateBegin(sessionID: 11, totalBytes: 4096, version: "12511", expectedSHA256: sampleHash),
+            .updateBegin(sessionID: 11, totalBytes: 4096, version: HIDHelperConstants.helperVersion, expectedSHA256: sampleHash),
             .updateChunk(sessionID: 11, offset: 0, data: Data(repeating: 0xAB, count: 1024)),
             .updateCommit(sessionID: 11),
             .updateAbort(sessionID: 11)
@@ -143,6 +143,14 @@ final class HIDHelperProtocolTests: XCTestCase {
         }
     }
 
+    func testProtectedSelfUpdateRequiresDetachedWatchdogVersion() {
+        XCTAssertFalse(HIDHelperUpdatePolicy.supportsProtectedSelfUpdate(helperVersion: "12509"))
+        XCTAssertFalse(HIDHelperUpdatePolicy.supportsProtectedSelfUpdate(helperVersion: "12511"))
+        XCTAssertTrue(HIDHelperUpdatePolicy.supportsProtectedSelfUpdate(helperVersion: "12512"))
+        XCTAssertTrue(HIDHelperUpdatePolicy.supportsProtectedSelfUpdate(helperVersion: HIDHelperConstants.helperVersion))
+        XCTAssertFalse(HIDHelperUpdatePolicy.supportsProtectedSelfUpdate(helperVersion: "invalid"))
+    }
+
     func testInvalidPayloadsAreRejected() throws {
         XCTAssertNil(HIDHelperMessageCodec.encode(.hello(sessionID: 0)))
         XCTAssertNil(HIDHelperMessageCodec.encode(.startCapture(sessionID: 0)))
@@ -159,11 +167,11 @@ final class HIDHelperProtocolTests: XCTestCase {
         XCTAssertNil(HIDHelperMessageCodec.encode(.input(sessionID: 1, usagePage: 0, usage: 1, value: 1)))
         XCTAssertNil(HIDHelperMessageCodec.encode(.input(sessionID: 1, usagePage: 1, usage: 0, value: 1)))
         XCTAssertNil(HIDHelperMessageCodec.encode(.input(sessionID: 1, usagePage: 0x10000, usage: 1, value: 1)))
-        XCTAssertNil(HIDHelperMessageCodec.encode(.updateBegin(sessionID: 1, totalBytes: 0, version: "12511", expectedSHA256: sampleHash)))
+        XCTAssertNil(HIDHelperMessageCodec.encode(.updateBegin(sessionID: 1, totalBytes: 0, version: HIDHelperConstants.helperVersion, expectedSHA256: sampleHash)))
         XCTAssertNil(HIDHelperMessageCodec.encode(.updateBegin(sessionID: 1, totalBytes: 4096, version: "old", expectedSHA256: sampleHash)))
-        XCTAssertNil(HIDHelperMessageCodec.encode(.updateBegin(sessionID: 1, totalBytes: 4096, version: "12511", expectedSHA256: "short")))
+        XCTAssertNil(HIDHelperMessageCodec.encode(.updateBegin(sessionID: 1, totalBytes: 4096, version: HIDHelperConstants.helperVersion, expectedSHA256: "short")))
         XCTAssertNil(HIDHelperMessageCodec.encode(.updateBegin(
-            sessionID: 1, totalBytes: UInt32(HIDHelperConstants.maxHelperBinaryBytes + 1), version: "12511", expectedSHA256: sampleHash
+            sessionID: 1, totalBytes: UInt32(HIDHelperConstants.maxHelperBinaryBytes + 1), version: HIDHelperConstants.helperVersion, expectedSHA256: sampleHash
         )))
         XCTAssertNil(HIDHelperMessageCodec.encode(.updateChunk(sessionID: 1, offset: 0, data: Data())))
         XCTAssertNil(HIDHelperMessageCodec.encode(.updateChunk(
@@ -193,10 +201,10 @@ final class HIDHelperProtocolTests: XCTestCase {
             Data("{\"version\":\(v),\"type\":\"input\",\"session\":1,\"usagePage\":7,\"usage\":0x52,\"value\":1,\"extra\":0}".utf8),
             Data(#"{"version":2,"type":"report","session":1,"reportID":1,"report":"%%%"}"#.utf8),
             Data("{\"version\":\(v),\"type\":\"updateBegin\",\"session\":1,\"total\":10,\"targetVersion\":\"1.2.3.4\",\"sha256\":\"\(sampleHash)\"}".utf8),
-            Data("{\"version\":\(v),\"type\":\"updateBegin\",\"session\":1,\"total\":10,\"targetVersion\":\"12511\"}".utf8),
-            Data("{\"version\":\(v),\"type\":\"updateBegin\",\"session\":1,\"total\":true,\"targetVersion\":\"12511\",\"sha256\":\"\(sampleHash)\"}".utf8),
-            Data("{\"version\":\(v),\"type\":\"updateBegin\",\"session\":1,\"total\":10,\"targetVersion\":\"12511\",\"sha256\":\"bad\"}".utf8),
-            Data("{\"version\":\(v),\"type\":\"updateBegin\",\"session\":1,\"total\":10,\"targetVersion\":\"12511\",\"sha256\":\"\(sampleHash)\",\"extra\":1}".utf8),
+            Data("{\"version\":\(v),\"type\":\"updateBegin\",\"session\":1,\"total\":10,\"targetVersion\":\"\(HIDHelperConstants.helperVersion)\"}".utf8),
+            Data("{\"version\":\(v),\"type\":\"updateBegin\",\"session\":1,\"total\":true,\"targetVersion\":\"\(HIDHelperConstants.helperVersion)\",\"sha256\":\"\(sampleHash)\"}".utf8),
+            Data("{\"version\":\(v),\"type\":\"updateBegin\",\"session\":1,\"total\":10,\"targetVersion\":\"\(HIDHelperConstants.helperVersion)\",\"sha256\":\"bad\"}".utf8),
+            Data("{\"version\":\(v),\"type\":\"updateBegin\",\"session\":1,\"total\":10,\"targetVersion\":\"\(HIDHelperConstants.helperVersion)\",\"sha256\":\"\(sampleHash)\",\"extra\":1}".utf8),
             Data("{\"version\":\(v),\"type\":\"updateChunk\",\"session\":1,\"offset\":1.5,\"chunk\":\"AQ==\"}".utf8),
             Data("{\"version\":\(v),\"type\":\"updateChunk\",\"session\":1,\"offset\":0,\"chunk\":\"%%%\"}".utf8),
             Data("{\"version\":\(v),\"type\":\"updateChunk\",\"session\":1,\"offset\":0,\"chunk\":\"\"}".utf8),
@@ -354,32 +362,32 @@ final class HIDHelperProtocolTests: XCTestCase {
         XCTAssertFalse(HIDHelperVersion.isValid("1.2 beta"))
         XCTAssertFalse(HIDHelperVersion.isValid("1234567890"))
         XCTAssertFalse(HIDHelperVersion.isValid(String(repeating: "1", count: 33)))
-        XCTAssertEqual(HIDHelperVersion.compare("12509", "12511"), -1)
-        XCTAssertEqual(HIDHelperVersion.compare("12510", "12511"), -1)
-        XCTAssertEqual(HIDHelperVersion.compare("12511", "12509.2"), 1)
-        XCTAssertTrue(HIDHelperVersion.isNewer("12511", than: "12509.2"))
-        XCTAssertTrue(HIDHelperVersion.isNewer("12511", than: "12510"))
-        XCTAssertFalse(HIDHelperVersion.isNewer("12510", than: "12511"))
+        XCTAssertEqual(HIDHelperVersion.compare("12509", HIDHelperConstants.helperVersion), -1)
+        XCTAssertEqual(HIDHelperVersion.compare("12510", HIDHelperConstants.helperVersion), -1)
+        XCTAssertEqual(HIDHelperVersion.compare(HIDHelperConstants.helperVersion, "12509.2"), 1)
+        XCTAssertTrue(HIDHelperVersion.isNewer(HIDHelperConstants.helperVersion, than: "12509.2"))
+        XCTAssertTrue(HIDHelperVersion.isNewer(HIDHelperConstants.helperVersion, than: "12510"))
+        XCTAssertFalse(HIDHelperVersion.isNewer("12510", than: HIDHelperConstants.helperVersion))
         XCTAssertEqual(HIDHelperVersion.compare("1.5.3", "1.5.3"), 0)
         XCTAssertEqual(HIDHelperVersion.compare("1.6", "1.5.9"), 1)
         XCTAssertNil(HIDHelperVersion.compare("bad", "1"))
 
         XCTAssertEqual(HIDHelperUpdatePolicy.validate(
-            candidateVersion: "12511", currentVersion: "12510",
-            expectedSHA256: sampleHash, actualSHA256: sampleHash, binaryVersion: "12511",
+            candidateVersion: HIDHelperConstants.helperVersion, currentVersion: "12510",
+            expectedSHA256: sampleHash, actualSHA256: sampleHash, binaryVersion: HIDHelperConstants.helperVersion,
             signatureValid: true, identityMatches: true, identifierMatches: true,
             architectureValid: true
         ), .accepted)
-        XCTAssertEqual(HIDHelperUpdatePolicy.validateVersion(candidate: "12511", current: "12510"), .accepted)
+        XCTAssertEqual(HIDHelperUpdatePolicy.validateVersion(candidate: HIDHelperConstants.helperVersion, current: "12510"), .accepted)
         XCTAssertEqual(HIDHelperUpdatePolicy.validate(
-            candidateVersion: "12511", currentVersion: "12509",
-            expectedSHA256: sampleHash, actualSHA256: sampleHash, binaryVersion: "12511",
+            candidateVersion: HIDHelperConstants.helperVersion, currentVersion: "12509",
+            expectedSHA256: sampleHash, actualSHA256: sampleHash, binaryVersion: HIDHelperConstants.helperVersion,
             signatureValid: true, identityMatches: true, identifierMatches: true,
             architectureValid: true
         ), .accepted)
         XCTAssertEqual(HIDHelperUpdatePolicy.validate(
-            candidateVersion: "12511", currentVersion: "12509.2",
-            expectedSHA256: sampleHash, actualSHA256: sampleHash, binaryVersion: "12511",
+            candidateVersion: HIDHelperConstants.helperVersion, currentVersion: "12509.2",
+            expectedSHA256: sampleHash, actualSHA256: sampleHash, binaryVersion: HIDHelperConstants.helperVersion,
             signatureValid: true, identityMatches: true, identifierMatches: true,
             architectureValid: true
         ), .accepted)
@@ -390,46 +398,46 @@ final class HIDHelperProtocolTests: XCTestCase {
             architectureValid: true
         ), .rejected(.versionNotNewer))
         XCTAssertEqual(HIDHelperUpdatePolicy.validate(
-            candidateVersion: "12509", currentVersion: "12511",
+            candidateVersion: "12509", currentVersion: HIDHelperConstants.helperVersion,
             expectedSHA256: sampleHash, actualSHA256: sampleHash, binaryVersion: "12509",
             signatureValid: true, identityMatches: true, identifierMatches: true,
             architectureValid: true
         ), .rejected(.versionNotNewer))
         XCTAssertEqual(HIDHelperUpdatePolicy.validate(
-            candidateVersion: "12511", currentVersion: "12509",
+            candidateVersion: HIDHelperConstants.helperVersion, currentVersion: "12509",
             expectedSHA256: sampleHash,
             actualSHA256: HIDHelperBinaryIdentity.sha256Hex(Data("other".utf8)),
-            binaryVersion: "12511",
+            binaryVersion: HIDHelperConstants.helperVersion,
             signatureValid: true, identityMatches: true, identifierMatches: true,
             architectureValid: true
         ), .rejected(.hashMismatch))
         XCTAssertEqual(HIDHelperUpdatePolicy.validate(
-            candidateVersion: "12511", currentVersion: "12509",
+            candidateVersion: HIDHelperConstants.helperVersion, currentVersion: "12509",
             expectedSHA256: sampleHash, actualSHA256: sampleHash, binaryVersion: "12509",
             signatureValid: true, identityMatches: true, identifierMatches: true,
             architectureValid: true
         ), .rejected(.binaryVersionMismatch))
         XCTAssertEqual(HIDHelperUpdatePolicy.validate(
-            candidateVersion: "12511", currentVersion: "12509",
-            expectedSHA256: sampleHash, actualSHA256: sampleHash, binaryVersion: "12511",
+            candidateVersion: HIDHelperConstants.helperVersion, currentVersion: "12509",
+            expectedSHA256: sampleHash, actualSHA256: sampleHash, binaryVersion: HIDHelperConstants.helperVersion,
             signatureValid: false, identityMatches: true, identifierMatches: true,
             architectureValid: true
         ), .rejected(.signatureInvalid))
         XCTAssertEqual(HIDHelperUpdatePolicy.validate(
-            candidateVersion: "12511", currentVersion: "12509",
-            expectedSHA256: sampleHash, actualSHA256: sampleHash, binaryVersion: "12511",
+            candidateVersion: HIDHelperConstants.helperVersion, currentVersion: "12509",
+            expectedSHA256: sampleHash, actualSHA256: sampleHash, binaryVersion: HIDHelperConstants.helperVersion,
             signatureValid: true, identityMatches: false, identifierMatches: true,
             architectureValid: true
         ), .rejected(.identityMismatch))
         XCTAssertEqual(HIDHelperUpdatePolicy.validate(
-            candidateVersion: "12511", currentVersion: "12509",
-            expectedSHA256: sampleHash, actualSHA256: sampleHash, binaryVersion: "12511",
+            candidateVersion: HIDHelperConstants.helperVersion, currentVersion: "12509",
+            expectedSHA256: sampleHash, actualSHA256: sampleHash, binaryVersion: HIDHelperConstants.helperVersion,
             signatureValid: true, identityMatches: true, identifierMatches: false,
             architectureValid: true
         ), .rejected(.identifierMismatch))
         XCTAssertEqual(HIDHelperUpdatePolicy.validate(
-            candidateVersion: "12511", currentVersion: "12509",
-            expectedSHA256: sampleHash, actualSHA256: sampleHash, binaryVersion: "12511",
+            candidateVersion: HIDHelperConstants.helperVersion, currentVersion: "12509",
+            expectedSHA256: sampleHash, actualSHA256: sampleHash, binaryVersion: HIDHelperConstants.helperVersion,
             signatureValid: true, identityMatches: true, identifierMatches: true,
             architectureValid: false
         ), .rejected(.architectureInvalid))
@@ -443,11 +451,11 @@ final class HIDHelperProtocolTests: XCTestCase {
         let handshake = HIDHelperHandshake(helperProtocolVersion: HIDHelperConstants.protocolVersion,
                                            helperVersion: "12509")
         XCTAssertEqual(HIDHelperHandshakePolicy.evaluate(handshake: handshake, expectedHelperVersion: "12509"), .compatible)
-        XCTAssertEqual(HIDHelperHandshakePolicy.evaluate(handshake: handshake, expectedHelperVersion: "12511"), .needsUpdate)
+        XCTAssertEqual(HIDHelperHandshakePolicy.evaluate(handshake: handshake, expectedHelperVersion: HIDHelperConstants.helperVersion), .needsUpdate)
         let previousBuildHandshake = HIDHelperHandshake(helperProtocolVersion: HIDHelperConstants.protocolVersion,
                                                         helperVersion: "12510")
         XCTAssertEqual(HIDHelperHandshakePolicy.evaluate(handshake: previousBuildHandshake,
-                                                         expectedHelperVersion: "12511"), .needsUpdate)
+                                                         expectedHelperVersion: HIDHelperConstants.helperVersion), .needsUpdate)
         XCTAssertEqual(HIDHelperHandshakePolicy.evaluate(handshake: handshake, expectedHelperVersion: "12508"), .compatible)
         XCTAssertEqual(HIDHelperHandshakePolicy.evaluate(
             handshake: HIDHelperHandshake(helperProtocolVersion: 2, helperVersion: "12509"),
@@ -528,7 +536,7 @@ final class HIDHelperProtocolTests: XCTestCase {
         mixed.append(Data("KEYLINE_HID_HELPER_VERSION=1..2\0".utf8))
         mixed.append(Data("KEYLINE_HID_HELPER_VERSION=12509.\0".utf8))
         mixed.append(Data("KEYLINE_HID_HELPER_VERSION=12509.2\0".utf8))
-        mixed.append(Data("KEYLINE_HID_HELPER_VERSION=12511\0".utf8))
+        mixed.append(Data("KEYLINE_HID_HELPER_VERSION=\(HIDHelperConstants.helperVersion)\0".utf8))
         XCTAssertEqual(HIDHelperBinaryIdentity.embeddedVersion(in: mixed), "12509.2")
 
         // Nested/overlapping prefix text still finds the later valid marker.
@@ -872,14 +880,14 @@ final class HIDHelperServiceTests: XCTestCase {
         let updater = FakeUpdater()
         var logs: [String] = []
         let service = HIDHelperService(device: device, updater: updater, log: { logs.append($0) })
-        XCTAssertEqual(service.handle(request: .updateBegin(sessionID: 9, totalBytes: 100, version: "12511", expectedSHA256: sampleHash)),
+        XCTAssertEqual(service.handle(request: .updateBegin(sessionID: 9, totalBytes: 100, version: HIDHelperConstants.helperVersion, expectedSHA256: sampleHash)),
                        .failed(sessionID: 0, failure: .unauthorized))
         service.clientConnected()
         XCTAssertEqual(service.handle(request: .startCapture(sessionID: 1)), .started(sessionID: 1))
-        XCTAssertEqual(service.handle(request: .updateBegin(sessionID: 9, totalBytes: 100, version: "12511", expectedSHA256: sampleHash)),
+        XCTAssertEqual(service.handle(request: .updateBegin(sessionID: 9, totalBytes: 100, version: HIDHelperConstants.helperVersion, expectedSHA256: sampleHash)),
                        .failed(sessionID: 9, failure: .busy))
         _ = service.handle(request: .stopCapture(sessionID: 1))
-        XCTAssertEqual(service.handle(request: .updateBegin(sessionID: 9, totalBytes: 100, version: "12511", expectedSHA256: sampleHash)),
+        XCTAssertEqual(service.handle(request: .updateBegin(sessionID: 9, totalBytes: 100, version: HIDHelperConstants.helperVersion, expectedSHA256: sampleHash)),
                        .updateAccepted(sessionID: 9))
         XCTAssertEqual(service.updateSessionForTesting, 9)
         XCTAssertEqual(updater.beginCalls.last?.3, sampleHash)
@@ -906,7 +914,7 @@ final class HIDHelperServiceTests: XCTestCase {
             expectation.fulfill()
         }
         service.clientConnected()
-        XCTAssertEqual(service.handle(request: .updateBegin(sessionID: 4, totalBytes: 10, version: "12511", expectedSHA256: sampleHash)),
+        XCTAssertEqual(service.handle(request: .updateBegin(sessionID: 4, totalBytes: 10, version: HIDHelperConstants.helperVersion, expectedSHA256: sampleHash)),
                        .updateAccepted(sessionID: 4))
         XCTAssertEqual(service.handle(request: .updateCommit(sessionID: 4)), .updateCommitted(sessionID: 4))
         wait(for: [expectation], timeout: 1)
@@ -921,7 +929,7 @@ final class HIDHelperServiceTests: XCTestCase {
 
         updater.beginFailure = nil
         updater.commitResult = .failure(.updateSignatureRejected)
-        XCTAssertEqual(service.handle(request: .updateBegin(sessionID: 6, totalBytes: 10, version: "12511", expectedSHA256: sampleHash)),
+        XCTAssertEqual(service.handle(request: .updateBegin(sessionID: 6, totalBytes: 10, version: HIDHelperConstants.helperVersion, expectedSHA256: sampleHash)),
                        .updateAccepted(sessionID: 6))
         XCTAssertEqual(service.handle(request: .updateCommit(sessionID: 6)),
                        .failed(sessionID: 6, failure: .updateSignatureRejected))
@@ -979,6 +987,40 @@ final class HIDHelperFileUpdaterTests: XCTestCase {
         return (Int32(payload.count), payload)
     }
 
+    func testWatchdogLauncherDetachesIntoOwnSessionAndProcessGroup() throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("keyline-watchdog-spawn-\(UUID())", isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let output = root.appendingPathComponent("output.txt")
+        let script = root.appendingPathComponent("watchdog.sh")
+        let source = """
+        #!/bin/zsh
+        print -r -- "$1 $$ $(/bin/ps -o pgid= -p $$ | /usr/bin/tr -d ' ')" > "\(output.path)"
+        exec /bin/sleep 5
+        """
+        try Data(source.utf8).write(to: script)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: script.path)
+
+        XCTAssertTrue(HIDHelperWatchdogProcess.spawn(executablePath: script.path))
+        let deadline = Date().addingTimeInterval(3)
+        while !FileManager.default.fileExists(atPath: output.path), Date() < deadline {
+            usleep(20_000)
+        }
+        let parts = try String(contentsOf: output, encoding: .utf8)
+            .split(whereSeparator: { $0.isWhitespace }).map(String.init)
+        XCTAssertEqual(parts.first, HIDHelperWatchdogProcess.argument)
+        let childPID = try XCTUnwrap(parts.count > 1 ? pid_t(parts[1]) : nil)
+        let childGroup = try XCTUnwrap(parts.count > 2 ? pid_t(parts[2]) : nil)
+        defer {
+            kill(childPID, SIGKILL)
+            var status: Int32 = 0
+            _ = waitpid(childPID, &status, 0)
+        }
+        XCTAssertEqual(childGroup, childPID, "watchdog must become its own process group leader")
+        XCTAssertNotEqual(childGroup, getpgrp(), "watchdog must not share the helper launchd job process group")
+    }
+
     func testSuccessfulUpdateStagesPendingAndConfirmsHealth() throws {
         let (paths, root) = try makePaths()
         defer { try? FileManager.default.removeItem(at: root) }
@@ -1000,11 +1042,11 @@ final class HIDHelperFileUpdaterTests: XCTestCase {
                     == makeFixtureHelperBinary(version: "12509")
             return true
         })
-        let payload = makeFixtureHelperBinary(version: "12511")
+        let payload = makeFixtureHelperBinary(version: HIDHelperConstants.helperVersion)
         let hash = HIDHelperBinaryIdentity.sha256Hex(payload)
         XCTAssertNil(updater.begin(sessionID: 7, totalBytes: UInt32(payload.count),
-                                   version: "12511", expectedSHA256: hash))
-        _ = feed(updater, session: 7, version: "12511", payload: payload)
+                                   version: HIDHelperConstants.helperVersion, expectedSHA256: hash))
+        _ = feed(updater, session: 7, version: HIDHelperConstants.helperVersion, payload: payload)
         XCTAssertTrue(updateSucceeded(updater.commit(sessionID: 7)))
         XCTAssertEqual(try Data(contentsOf: URL(fileURLWithPath: paths.installedHelper)), payload)
         // Pending commit leaves old marker until the new helper confirms health.
@@ -1020,9 +1062,9 @@ final class HIDHelperFileUpdaterTests: XCTestCase {
         XCTAssertTrue(installedWasStillOldAtSpawn, "watchdog spawns before installed helper replacement")
 
         // New helper startup confirms its own version/hash/signature/plist.
-        let newUpdater = HIDHelperFileUpdater(paths: paths, currentVersion: "12511", verifier: verifier)
+        let newUpdater = HIDHelperFileUpdater(paths: paths, currentVersion: HIDHelperConstants.helperVersion, verifier: verifier)
         XCTAssertEqual(newUpdater.confirmPendingUpdateIfHealthy(), .confirmed)
-        XCTAssertEqual(try String(contentsOfFile: paths.versionMarker, encoding: .utf8), "12511\n")
+        XCTAssertEqual(try String(contentsOfFile: paths.versionMarker, encoding: .utf8), HIDHelperConstants.helperVersion + "\n")
         XCTAssertFalse(HIDHelperPendingUpdateStore.hasPending(paths))
         XCTAssertFalse(FileManager.default.fileExists(atPath: paths.backupHelper))
         XCTAssertEqual(newUpdater.confirmPendingUpdateIfHealthy(), .noPendingUpdate)
@@ -1032,7 +1074,7 @@ final class HIDHelperFileUpdaterTests: XCTestCase {
         let (paths, root) = try makePaths()
         defer { try? FileManager.default.removeItem(at: root) }
         try writeOldInstall(paths)
-        let payload = makeFixtureHelperBinary(version: "12511")
+        let payload = makeFixtureHelperBinary(version: HIDHelperConstants.helperVersion)
         let hash = HIDHelperBinaryIdentity.sha256Hex(payload)
 
         func attempt(version: String, expectedHash: String, data: Data,
@@ -1048,23 +1090,23 @@ final class HIDHelperFileUpdaterTests: XCTestCase {
 
         XCTAssertEqual(attempt(version: "12509", expectedHash: hash, data: payload), .updateVersionRejected)
         XCTAssertEqual(attempt(version: "12508", expectedHash: hash, data: payload), .updateVersionRejected)
-        XCTAssertEqual(attempt(version: "12511", expectedHash: HIDHelperBinaryIdentity.sha256Hex(Data("x".utf8)),
+        XCTAssertEqual(attempt(version: HIDHelperConstants.helperVersion, expectedHash: HIDHelperBinaryIdentity.sha256Hex(Data("x".utf8)),
                                data: payload), .updateHashRejected)
         let olderPayload = makeFixtureHelperBinary(version: "12509")
-        XCTAssertEqual(attempt(version: "12511", expectedHash: HIDHelperBinaryIdentity.sha256Hex(olderPayload),
+        XCTAssertEqual(attempt(version: HIDHelperConstants.helperVersion, expectedHash: HIDHelperBinaryIdentity.sha256Hex(olderPayload),
                                data: olderPayload), .updateVersionRejected)
         var notExecutable = payload
         notExecutable.replaceSubrange(0..<4, with: [0, 0, 0, 0])
-        XCTAssertEqual(attempt(version: "12511", expectedHash: HIDHelperBinaryIdentity.sha256Hex(notExecutable),
+        XCTAssertEqual(attempt(version: HIDHelperConstants.helperVersion, expectedHash: HIDHelperBinaryIdentity.sha256Hex(notExecutable),
                                data: notExecutable), .updateArchitectureRejected)
-        XCTAssertEqual(attempt(version: "12511", expectedHash: hash, data: payload,
+        XCTAssertEqual(attempt(version: HIDHelperConstants.helperVersion, expectedHash: hash, data: payload,
                                verifier: FakeVerifier(false)), .updateSignatureRejected)
         // Installed plist mismatch blocks update before staging is accepted.
         try Data("<plist><dict><key>Label</key><string>x</string></dict></plist>".utf8)
             .write(to: URL(fileURLWithPath: paths.daemonPlist))
         let updater = HIDHelperFileUpdater(paths: paths, currentVersion: "12509", verifier: FakeVerifier(true))
         XCTAssertEqual(updater.begin(sessionID: 2, totalBytes: UInt32(payload.count),
-                                     version: "12511", expectedSHA256: hash), .updateWriteFailed)
+                                     version: HIDHelperConstants.helperVersion, expectedSHA256: hash), .updateWriteFailed)
         XCTAssertEqual(try Data(contentsOf: URL(fileURLWithPath: paths.installedHelper)),
                        makeFixtureHelperBinary(version: "12509"))
         XCTAssertEqual(try String(contentsOfFile: paths.versionMarker, encoding: .utf8), "12509\n")
@@ -1076,11 +1118,11 @@ final class HIDHelperFileUpdaterTests: XCTestCase {
         defer { try? FileManager.default.removeItem(at: root) }
         try writeOldInstall(paths)
         let updater = HIDHelperFileUpdater(paths: paths, currentVersion: "12509", verifier: FakeVerifier(true))
-        let payload = makeFixtureHelperBinary(version: "12511")
+        let payload = makeFixtureHelperBinary(version: HIDHelperConstants.helperVersion)
         let hash = HIDHelperBinaryIdentity.sha256Hex(payload)
         XCTAssertNil(updater.begin(sessionID: 3, totalBytes: UInt32(payload.count),
-                                   version: "12511", expectedSHA256: hash))
-        _ = feed(updater, session: 3, version: "12511", payload: payload)
+                                   version: HIDHelperConstants.helperVersion, expectedSHA256: hash))
+        _ = feed(updater, session: 3, version: HIDHelperConstants.helperVersion, payload: payload)
         XCTAssertTrue(updateSucceeded(updater.commit(sessionID: 3)))
         XCTAssertTrue(updater.hasPendingUpdate())
         // Simulate new helper failing to start/confirm: watchdog rolls back.
@@ -1097,9 +1139,9 @@ final class HIDHelperFileUpdaterTests: XCTestCase {
         let (paths, root) = try makePaths()
         defer { try? FileManager.default.removeItem(at: root) }
         try writeOldInstall(paths)
-        let payload = makeFixtureHelperBinary(version: "12511")
+        let payload = makeFixtureHelperBinary(version: HIDHelperConstants.helperVersion)
         let hash = HIDHelperBinaryIdentity.sha256Hex(payload)
-        XCTAssertTrue(HIDHelperPendingUpdateStore.writeJournal(paths, version: "12511", sha256: hash))
+        XCTAssertTrue(HIDHelperPendingUpdateStore.writeJournal(paths, version: HIDHelperConstants.helperVersion, sha256: hash))
         try payload.write(to: URL(fileURLWithPath: paths.installedHelper))
         try makeFixtureHelperBinary(version: "12509").write(to: URL(fileURLWithPath: paths.backupHelper))
         try Data("12509\n".utf8).write(to: URL(fileURLWithPath: paths.backupVersion))
@@ -1116,8 +1158,8 @@ final class HIDHelperFileUpdaterTests: XCTestCase {
 
         // Confirmation removes the marker before the deadline; watchdog exits cleanly.
         try payload.write(to: URL(fileURLWithPath: paths.installedHelper))
-        XCTAssertTrue(HIDHelperPendingUpdateStore.writeJournal(paths, version: "12511", sha256: hash))
-        let updater = HIDHelperFileUpdater(paths: paths, currentVersion: "12511", verifier: FakeVerifier(true))
+        XCTAssertTrue(HIDHelperPendingUpdateStore.writeJournal(paths, version: HIDHelperConstants.helperVersion, sha256: hash))
+        let updater = HIDHelperFileUpdater(paths: paths, currentVersion: HIDHelperConstants.helperVersion, verifier: FakeVerifier(true))
         XCTAssertEqual(updater.confirmPendingUpdateIfHealthy(), .confirmed)
         logs.removeAll()
         nowValue = 0
@@ -1133,16 +1175,16 @@ final class HIDHelperFileUpdaterTests: XCTestCase {
         defer { try? FileManager.default.removeItem(at: root) }
         try writeOldInstall(paths)
         let oldPayload = makeFixtureHelperBinary(version: "12509")
-        let payload = makeFixtureHelperBinary(version: "12511")
+        let payload = makeFixtureHelperBinary(version: HIDHelperConstants.helperVersion)
         let hash = HIDHelperBinaryIdentity.sha256Hex(payload)
         // Candidate hash mismatch with a verified old backup: rejected, old
         // helper restored, pending journal cleaned, no stuck loop.
         try oldPayload.write(to: URL(fileURLWithPath: paths.backupHelper))
         try Data("12509\n".utf8).write(to: URL(fileURLWithPath: paths.backupVersion))
-        XCTAssertTrue(HIDHelperPendingUpdateStore.writeJournal(paths, version: "12511", sha256: hash))
+        XCTAssertTrue(HIDHelperPendingUpdateStore.writeJournal(paths, version: HIDHelperConstants.helperVersion, sha256: hash))
         try payload.write(to: URL(fileURLWithPath: paths.installedHelper))
         try Data("tampered".utf8).write(to: URL(fileURLWithPath: paths.installedHelper))
-        let wrongHashUpdater = HIDHelperFileUpdater(paths: paths, currentVersion: "12511", verifier: FakeVerifier(true))
+        let wrongHashUpdater = HIDHelperFileUpdater(paths: paths, currentVersion: HIDHelperConstants.helperVersion, verifier: FakeVerifier(true))
         XCTAssertEqual(wrongHashUpdater.confirmPendingUpdateIfHealthy(), .rejected)
         XCTAssertEqual(try Data(contentsOf: URL(fileURLWithPath: paths.installedHelper)), oldPayload)
         XCTAssertEqual(try String(contentsOfFile: paths.versionMarker, encoding: .utf8), "12509\n")
@@ -1152,9 +1194,9 @@ final class HIDHelperFileUpdaterTests: XCTestCase {
         // Candidate mismatch without a backup: rejected without deleting the
         // unique installed executable; rollback/recovery can still clean pending.
         try oldPayload.write(to: URL(fileURLWithPath: paths.installedHelper))
-        XCTAssertTrue(HIDHelperPendingUpdateStore.writeJournal(paths, version: "12511", sha256: hash))
+        XCTAssertTrue(HIDHelperPendingUpdateStore.writeJournal(paths, version: HIDHelperConstants.helperVersion, sha256: hash))
         try payload.write(to: URL(fileURLWithPath: paths.installedHelper))
-        let noBackupUpdater = HIDHelperFileUpdater(paths: paths, currentVersion: "12511", verifier: FakeVerifier(false))
+        let noBackupUpdater = HIDHelperFileUpdater(paths: paths, currentVersion: HIDHelperConstants.helperVersion, verifier: FakeVerifier(false))
         XCTAssertEqual(noBackupUpdater.confirmPendingUpdateIfHealthy(), .rejected)
         XCTAssertEqual(try Data(contentsOf: URL(fileURLWithPath: paths.installedHelper)), payload)
         XCTAssertTrue(HIDHelperPendingUpdateStore.hasPending(paths))
@@ -1168,11 +1210,11 @@ final class HIDHelperFileUpdaterTests: XCTestCase {
         defer { try? FileManager.default.removeItem(at: root) }
         try writeOldInstall(paths)
         let oldPayload = makeFixtureHelperBinary(version: "12509")
-        let payload = makeFixtureHelperBinary(version: "12511")
+        let payload = makeFixtureHelperBinary(version: HIDHelperConstants.helperVersion)
         try oldPayload.write(to: URL(fileURLWithPath: paths.backupHelper))
         try Data("12509\n".utf8).write(to: URL(fileURLWithPath: paths.backupVersion))
         XCTAssertTrue(HIDHelperPendingUpdateStore.writeJournal(
-            paths, version: "12511", sha256: HIDHelperBinaryIdentity.sha256Hex(payload)
+            paths, version: HIDHelperConstants.helperVersion, sha256: HIDHelperBinaryIdentity.sha256Hex(payload)
         ))
         // Crash window: pending journal written, installed helper still old,
         // no watchdog was spawned.
@@ -1186,7 +1228,7 @@ final class HIDHelperFileUpdaterTests: XCTestCase {
         // Same crash window with the backup missing must not delete the sole
         // installed old helper either.
         XCTAssertTrue(HIDHelperPendingUpdateStore.writeJournal(
-            paths, version: "12511", sha256: HIDHelperBinaryIdentity.sha256Hex(payload)
+            paths, version: HIDHelperConstants.helperVersion, sha256: HIDHelperBinaryIdentity.sha256Hex(payload)
         ))
         XCTAssertEqual(oldUpdater.confirmPendingUpdateIfHealthy(), .recovered)
         XCTAssertEqual(try Data(contentsOf: URL(fileURLWithPath: paths.installedHelper)), oldPayload)
@@ -1198,7 +1240,7 @@ final class HIDHelperFileUpdaterTests: XCTestCase {
         try oldPayload.write(to: URL(fileURLWithPath: paths.backupHelper))
         try Data("12509\n".utf8).write(to: URL(fileURLWithPath: paths.backupVersion))
         XCTAssertTrue(HIDHelperPendingUpdateStore.writeJournal(
-            paths, version: "12511", sha256: HIDHelperBinaryIdentity.sha256Hex(payload)
+            paths, version: HIDHelperConstants.helperVersion, sha256: HIDHelperBinaryIdentity.sha256Hex(payload)
         ))
         XCTAssertEqual(oldUpdater.confirmPendingUpdateIfHealthy(), .recovered)
         XCTAssertEqual(try Data(contentsOf: URL(fileURLWithPath: paths.installedHelper)), oldPayload)
@@ -1206,7 +1248,7 @@ final class HIDHelperFileUpdaterTests: XCTestCase {
 
         try payload.write(to: URL(fileURLWithPath: paths.installedHelper))
         XCTAssertTrue(HIDHelperPendingUpdateStore.writeJournal(
-            paths, version: "12511", sha256: HIDHelperBinaryIdentity.sha256Hex(payload)
+            paths, version: HIDHelperConstants.helperVersion, sha256: HIDHelperBinaryIdentity.sha256Hex(payload)
         ))
         XCTAssertEqual(oldUpdater.confirmPendingUpdateIfHealthy(), .recovered)
         XCTAssertEqual(try Data(contentsOf: URL(fileURLWithPath: paths.installedHelper)), payload)
@@ -1223,7 +1265,7 @@ final class HIDHelperFileUpdaterTests: XCTestCase {
         // and cleaned on startup while the installed helper keeps serving.
         try oldPayload.write(to: URL(fileURLWithPath: paths.backupHelper))
         try Data("12509\n".utf8).write(to: URL(fileURLWithPath: paths.backupVersion))
-        try makeFixtureHelperBinary(version: "12511").write(to: URL(fileURLWithPath: paths.stagingHelper))
+        try makeFixtureHelperBinary(version: HIDHelperConstants.helperVersion).write(to: URL(fileURLWithPath: paths.stagingHelper))
         try Data("tmp".utf8).write(to: URL(fileURLWithPath: paths.versionTemp))
         let updater = HIDHelperFileUpdater(paths: paths, currentVersion: "12509", verifier: FakeVerifier(true))
         XCTAssertEqual(updater.confirmPendingUpdateIfHealthy(), .noPendingUpdate)
@@ -1251,16 +1293,16 @@ final class HIDHelperFileUpdaterTests: XCTestCase {
     func testRollbackWithMissingBackupPreservesSoleInstalledHelper() throws {
         let (paths, root) = try makePaths()
         defer { try? FileManager.default.removeItem(at: root) }
-        let payload = makeFixtureHelperBinary(version: "12511")
+        let payload = makeFixtureHelperBinary(version: HIDHelperConstants.helperVersion)
         // Installed target exists, backup was lost: rollback must not unlink the
         // only executable and should derive a consistent version marker.
         try payload.write(to: URL(fileURLWithPath: paths.installedHelper))
         XCTAssertTrue(HIDHelperPendingUpdateStore.writeJournal(
-            paths, version: "12511", sha256: HIDHelperBinaryIdentity.sha256Hex(payload)
+            paths, version: HIDHelperConstants.helperVersion, sha256: HIDHelperBinaryIdentity.sha256Hex(payload)
         ))
         XCTAssertTrue(HIDHelperPendingUpdateStore.rollback(paths))
         XCTAssertEqual(try Data(contentsOf: URL(fileURLWithPath: paths.installedHelper)), payload)
-        XCTAssertEqual(try String(contentsOfFile: paths.versionMarker, encoding: .utf8), "12511\n")
+        XCTAssertEqual(try String(contentsOfFile: paths.versionMarker, encoding: .utf8), HIDHelperConstants.helperVersion + "\n")
         XCTAssertFalse(HIDHelperPendingUpdateStore.hasPending(paths))
 
         // Installed old helper with backup missing + old backup version marker:
@@ -1268,7 +1310,7 @@ final class HIDHelperFileUpdaterTests: XCTestCase {
         try writeOldInstall(paths)
         try Data("12509\n".utf8).write(to: URL(fileURLWithPath: paths.backupVersion))
         XCTAssertTrue(HIDHelperPendingUpdateStore.writeJournal(
-            paths, version: "12511", sha256: HIDHelperBinaryIdentity.sha256Hex(payload)
+            paths, version: HIDHelperConstants.helperVersion, sha256: HIDHelperBinaryIdentity.sha256Hex(payload)
         ))
         XCTAssertTrue(HIDHelperPendingUpdateStore.rollback(paths))
         XCTAssertEqual(try Data(contentsOf: URL(fileURLWithPath: paths.installedHelper)),
@@ -1283,14 +1325,14 @@ final class HIDHelperFileUpdaterTests: XCTestCase {
             defer { try? FileManager.default.removeItem(at: root) }
             try writeOldInstall(paths)
             let oldPayload = makeFixtureHelperBinary(version: "12509")
-            let payload = makeFixtureHelperBinary(version: "12511")
+            let payload = makeFixtureHelperBinary(version: HIDHelperConstants.helperVersion)
             try oldPayload.write(to: URL(fileURLWithPath: paths.backupHelper))
             try Data("12509\n".utf8).write(to: URL(fileURLWithPath: paths.backupVersion))
             XCTAssertTrue(HIDHelperPendingUpdateStore.writeJournal(
-                paths, version: "12511", sha256: HIDHelperBinaryIdentity.sha256Hex(payload)
+                paths, version: HIDHelperConstants.helperVersion, sha256: HIDHelperBinaryIdentity.sha256Hex(payload)
             ))
             try payload.write(to: URL(fileURLWithPath: paths.installedHelper))
-            let updater = HIDHelperFileUpdater(paths: paths, currentVersion: "12511",
+            let updater = HIDHelperFileUpdater(paths: paths, currentVersion: HIDHelperConstants.helperVersion,
                                                verifier: FakeVerifier(true))
             let group = DispatchGroup()
             let queue = DispatchQueue(label: "keyline.update.race", attributes: .concurrent)
@@ -1300,8 +1342,8 @@ final class HIDHelperFileUpdaterTests: XCTestCase {
             let installed = try Data(contentsOf: URL(fileURLWithPath: paths.installedHelper))
             let marker = try String(contentsOfFile: paths.versionMarker, encoding: .utf8)
                 .trimmingCharacters(in: .whitespacesAndNewlines)
-            XCTAssertTrue(marker == "12509" || marker == "12511")
-            XCTAssertEqual(installed, marker == "12511" ? payload : oldPayload)
+            XCTAssertTrue(marker == "12509" || marker == HIDHelperConstants.helperVersion)
+            XCTAssertEqual(installed, marker == HIDHelperConstants.helperVersion ? payload : oldPayload)
             XCTAssertFalse(HIDHelperPendingUpdateStore.hasPending(paths))
             XCTAssertFalse(FileManager.default.fileExists(atPath: paths.backupHelper))
         }
@@ -1311,17 +1353,17 @@ final class HIDHelperFileUpdaterTests: XCTestCase {
         let (paths, root) = try makePaths()
         defer { try? FileManager.default.removeItem(at: root) }
         try writeOldInstall(paths)
-        let payload = makeFixtureHelperBinary(version: "12511")
+        let payload = makeFixtureHelperBinary(version: HIDHelperConstants.helperVersion)
         let hash = HIDHelperBinaryIdentity.sha256Hex(payload)
         let updater = HIDHelperFileUpdater(paths: paths, currentVersion: "12509", verifier: FakeVerifier(true))
-        XCTAssertNil(updater.begin(sessionID: 3, totalBytes: 4, version: "12511", expectedSHA256: hash))
+        XCTAssertNil(updater.begin(sessionID: 3, totalBytes: 4, version: HIDHelperConstants.helperVersion, expectedSHA256: hash))
         XCTAssertEqual(updater.append(sessionID: 3, offset: 1, data: Data([1])), .invalidRequest)
-        XCTAssertNil(updater.begin(sessionID: 4, totalBytes: 4, version: "12511", expectedSHA256: hash))
+        XCTAssertNil(updater.begin(sessionID: 4, totalBytes: 4, version: HIDHelperConstants.helperVersion, expectedSHA256: hash))
         XCTAssertEqual(updater.append(sessionID: 4, offset: 0, data: Data([1, 2, 3, 4, 5])), .updateTooLarge)
-        XCTAssertNil(updater.begin(sessionID: 5, totalBytes: 4, version: "12511", expectedSHA256: hash))
+        XCTAssertNil(updater.begin(sessionID: 5, totalBytes: 4, version: HIDHelperConstants.helperVersion, expectedSHA256: hash))
         updater.abort(sessionID: 5)
         XCTAssertFalse(FileManager.default.fileExists(atPath: paths.stagingHelper))
-        XCTAssertNil(updater.begin(sessionID: 6, totalBytes: UInt32(payload.count), version: "12511", expectedSHA256: hash))
+        XCTAssertNil(updater.begin(sessionID: 6, totalBytes: UInt32(payload.count), version: HIDHelperConstants.helperVersion, expectedSHA256: hash))
         XCTAssertNil(updater.append(sessionID: 6, offset: 0, data: Data(payload.prefix(2))))
         XCTAssertEqual(updateFailure(updater.commit(sessionID: 6)), .updateWriteFailed)
         XCTAssertEqual(try Data(contentsOf: URL(fileURLWithPath: paths.installedHelper)),
@@ -1332,14 +1374,14 @@ final class HIDHelperFileUpdaterTests: XCTestCase {
         let (paths, root) = try makePaths()
         defer { try? FileManager.default.removeItem(at: root) }
         try writeOldInstall(paths)
-        let payload = makeFixtureHelperBinary(version: "12511")
+        let payload = makeFixtureHelperBinary(version: HIDHelperConstants.helperVersion)
         let hash = HIDHelperBinaryIdentity.sha256Hex(payload)
         // Watchdog spawn failure exercises rollback after the installed file swap.
         let updater = HIDHelperFileUpdater(paths: paths, currentVersion: "12509", verifier: FakeVerifier(true),
                                            spawnWatchdog: { _, _ in false })
         XCTAssertNil(updater.begin(sessionID: 8, totalBytes: UInt32(payload.count),
-                                   version: "12511", expectedSHA256: hash))
-        _ = feed(updater, session: 8, version: "12511", payload: payload)
+                                   version: HIDHelperConstants.helperVersion, expectedSHA256: hash))
+        _ = feed(updater, session: 8, version: HIDHelperConstants.helperVersion, payload: payload)
         XCTAssertEqual(updateFailure(updater.commit(sessionID: 8)), .updateWriteFailed)
         XCTAssertEqual(try Data(contentsOf: URL(fileURLWithPath: paths.installedHelper)),
                        makeFixtureHelperBinary(version: "12509"))

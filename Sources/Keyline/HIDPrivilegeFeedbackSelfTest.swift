@@ -186,6 +186,14 @@ enum HIDPrivilegeFeedbackSelfTest {
             }
         }
 
+        let protectedOld = HIDHelperUpdatePolicy.minimumProtectedSelfUpdateVersion
+        let futureTarget = "12513"
+        check(!HIDHelperUpdatePolicy.supportsProtectedSelfUpdate(helperVersion: "12511") &&
+              !HIDHelperUpdatePolicy.supportsProtectedSelfUpdate(helperVersion: "12509") &&
+              HIDHelperUpdatePolicy.supportsProtectedSelfUpdate(helperVersion: protectedOld) &&
+              HIDHelperUpdatePolicy.supportsProtectedSelfUpdate(helperVersion: futureTarget) &&
+              !HIDHelperUpdatePolicy.supportsProtectedSelfUpdate(helperVersion: "invalid"),
+              "in-place self-update is allowed only from helpers with detached watchdog support")
         let seize: IOOptionBits = 0x1
         check(seize == 0x00000001, "SeizeDevice option value remains the documented helper boundary option")
         let notPrivileged = Int32(bitPattern: 0xE00002C1)
@@ -657,13 +665,13 @@ enum HIDPrivilegeFeedbackSelfTest {
                   "cancelled update reconnects the running old helper without error or update loop")
             bridge.stop()
 
-            let failed = HelperFixture(status: .outdated(installed: "12509", expected: "12511"),
-                                       expectedVersion: "12511",
+            let failed = HelperFixture(status: .outdated(installed: "12509", expected: HIDHelperConstants.helperVersion),
+                                       expectedVersion: HIDHelperConstants.helperVersion,
                                        handshakeResult: .success(HIDHelperHandshake(
                                            helperProtocolVersion: HIDHelperConstants.protocolVersion,
                                            helperVersion: "12509"
                                        )))
-            failed.updateCandidate = HIDHelperUpdateCandidate(version: "12511", data: Data(repeating: 0xAA, count: 512))
+            failed.updateCandidate = HIDHelperUpdateCandidate(version: HIDHelperConstants.helperVersion, data: Data(repeating: 0xAA, count: 512))
             failed.client.updateResult = .failure(.rejected(.updateSignatureRejected))
             failed.adminOutcome = .failed(code: 5)
             let (failedBridge, failedLogs) = makeBridgeWithLogs(helper: failed)
@@ -773,16 +781,16 @@ enum HIDPrivilegeFeedbackSelfTest {
         // Handshake version mismatch: prefer authenticated self-update, then
         // reconnect and capture with the new version.
         do {
-            let fixture = HelperFixture(status: .outdated(installed: "12509", expected: "12511"), expectedVersion: "12511",
+            let fixture = HelperFixture(status: .outdated(installed: protectedOld, expected: futureTarget), expectedVersion: futureTarget,
                                         handshakeResult: .success(HIDHelperHandshake(
                                             helperProtocolVersion: HIDHelperConstants.protocolVersion,
-                                            helperVersion: "12509"
+                                            helperVersion: protectedOld
                                         )))
             fixture.client.handshakeResults.append(.success(HIDHelperHandshake(
                 helperProtocolVersion: HIDHelperConstants.protocolVersion,
-                helperVersion: "12511"
+                helperVersion: futureTarget
             )))
-            let candidate = HIDHelperUpdateCandidate(version: "12511", data: Data(repeating: 0xAA, count: 4096))
+            let candidate = HIDHelperUpdateCandidate(version: futureTarget, data: Data(repeating: 0xAA, count: 4096))
             fixture.updateCandidate = candidate
             let (bridge, logs) = makeBridgeWithLogs(helper: fixture)
             bridge.startForTesting()
@@ -792,22 +800,125 @@ enum HIDPrivilegeFeedbackSelfTest {
                   fixture.client.handshakeCalls == 2 &&
                   fixture.client.startCalls.count == 1 && bridge.isRunning,
                   "old helper self-updates over authenticated XPC and reconnects without admin prompt")
-            check(logs().contains("[CAST-HID] updating helper from=12509 to=12511 mode=root-helper") &&
-                  logs().contains("[CAST-HID] helper updated to=12511 mode=root-helper"),
+            check(logs().contains("[CAST-HID] updating helper from=\(protectedOld) to=\(futureTarget) mode=root-helper") &&
+                  logs().contains("[CAST-HID] helper updated to=\(futureTarget) mode=root-helper"),
                   "self-update logs identify numeric versions only")
+            bridge.stop()
+        }
+
+        // First upgrade from a released 1.6.1 (12511) helper must not use the
+        // old helper's same-process-group watchdog self-update. It falls back
+        // to the administrator-authorized installer path instead.
+        do {
+            let legacyBuild = "12511"
+            let newBuild = HIDHelperConstants.helperVersion
+            let fixture = HelperFixture(status: .outdated(installed: legacyBuild, expected: newBuild),
+                                        expectedVersion: newBuild,
+                                        handshakeResult: .success(HIDHelperHandshake(
+                                            helperProtocolVersion: HIDHelperConstants.protocolVersion,
+                                            helperVersion: legacyBuild
+                                        )))
+            fixture.updateCandidate = HIDHelperUpdateCandidate(version: newBuild,
+                                                               data: Data(repeating: 0xEE, count: 1024))
+            fixture.holdAdmin = true
+            let (bridge, logs) = makeBridgeWithLogs(helper: fixture)
+            bridge.startForTesting()
+            check(fixture.client.updateCandidates.isEmpty &&
+                  fixture.adminActions == [.update] &&
+                  bridge.isAdminActionInProgressForTesting,
+                  "released 1.6.1 helper is routed to protected admin update instead of self-update")
+            check(logs().contains("[CAST-HID] helper self-update blocked reason=unprotectedOldHelper mode=root-helper"),
+                  "blocked legacy self-update logs a concise reason")
+            fixture.status = .current(version: newBuild)
+            fixture.client.handshakeResults = [.success(HIDHelperHandshake(
+                helperProtocolVersion: HIDHelperConstants.protocolVersion,
+                helperVersion: newBuild
+            ))]
+            fixture.finishPendingAdmin(.success)
+            fixture.advance(by: 0.3)
+            check(bridge.isRunning && bridge.captureState == .waiting &&
+                  fixture.client.startCalls.count == 1,
+                  "protected admin update reconnects to the new helper normally")
+            bridge.stop()
+        }
+
+        // First upgrade where the new helper never starts: the installer's
+        // detached watchdog restores the old helper, and the app retries across
+        // the confirmation window without re-prompting or looping.
+        do {
+            let legacyBuild = "12511"
+            let newBuild = HIDHelperConstants.helperVersion
+            let fixture = HelperFixture(status: .outdated(installed: legacyBuild, expected: newBuild),
+                                        expectedVersion: newBuild,
+                                        handshakeResult: .success(HIDHelperHandshake(
+                                            helperProtocolVersion: HIDHelperConstants.protocolVersion,
+                                            helperVersion: legacyBuild
+                                        )))
+            fixture.holdAdmin = true
+            let (bridge, logs) = makeBridgeWithLogs(helper: fixture)
+            bridge.startForTesting()
+            check(fixture.adminActions == [.update] && fixture.client.updateCandidates.isEmpty,
+                  "first upgrade enters protected admin update before any self-update XPC")
+            let oldResult = Result<HIDHelperHandshake, HIDHelperClientFailure>.success(HIDHelperHandshake(
+                helperProtocolVersion: HIDHelperConstants.protocolVersion,
+                helperVersion: legacyBuild
+            ))
+            fixture.client.handshakeResults = Array(repeating: .failure(.unavailable), count: 16) + [oldResult]
+            fixture.status = .current(version: newBuild)
+            fixture.finishPendingAdmin(.success)
+            fixture.advance(by: 0.3)
+            fixture.advance(by: 14.9)
+            check(!bridge.manualRepairRequiredForTesting && !bridge.updateDeferredForTesting &&
+                  fixture.adminActions == [.update],
+                  "first upgrade waits across watchdog window when new helper never starts")
+            fixture.status = .outdated(installed: legacyBuild, expected: newBuild)
+            fixture.advance(by: 1.1)
+            check(bridge.isRunning && bridge.updateDeferredForTesting &&
+                  !bridge.manualRepairRequiredForTesting &&
+                  fixture.adminActions == [.update] &&
+                  logs().contains("[CAST-HID] helper update deferred mode=root-helper"),
+                  "first upgrade recovers to watchdog-restored old helper without update loop")
+            bridge.stop()
+        }
+
+        // First upgrade canceled at administrator authorization restores the
+        // old helper and does not repeat the update prompt.
+        do {
+            let legacyBuild = "12511"
+            let newBuild = HIDHelperConstants.helperVersion
+            let fixture = HelperFixture(status: .outdated(installed: legacyBuild, expected: newBuild),
+                                        expectedVersion: newBuild,
+                                        handshakeResult: .success(HIDHelperHandshake(
+                                            helperProtocolVersion: HIDHelperConstants.protocolVersion,
+                                            helperVersion: legacyBuild
+                                        )))
+            fixture.holdAdmin = true
+            let (bridge, logs) = makeBridgeWithLogs(helper: fixture)
+            bridge.startForTesting()
+            check(fixture.adminActions == [.update] && fixture.client.updateCandidates.isEmpty,
+                  "first upgrade authorization pending without self-update")
+            fixture.client.handshakeResults = [.success(HIDHelperHandshake(
+                helperProtocolVersion: HIDHelperConstants.protocolVersion,
+                helperVersion: legacyBuild
+            ))]
+            fixture.finishPendingAdmin(.cancelled)
+            check(bridge.isRunning && bridge.updateDeferredForTesting &&
+                  fixture.adminActions == [.update] && fixture.client.updateCandidates.isEmpty &&
+                  logs().contains("[CAST-HID] helper admin cancelled action=update"),
+                  "cancelled first upgrade reconnects old helper without reprompting")
             bridge.stop()
         }
 
         // Self-update rejection falls back once to the admin update hook; a
         // successful admin update reconnects once with the new helper.
         do {
-            let fixture = HelperFixture(status: .outdated(installed: "12509", expected: "12511"), expectedVersion: "12511",
+            let fixture = HelperFixture(status: .outdated(installed: protectedOld, expected: futureTarget), expectedVersion: futureTarget,
                                         handshakeResult: .success(HIDHelperHandshake(
                                             helperProtocolVersion: HIDHelperConstants.protocolVersion,
-                                            helperVersion: "12509"
+                                            helperVersion: protectedOld
                                         )))
             fixture.updateCandidate = HIDHelperUpdateCandidate(
-                version: "12511", data: Data(repeating: 0xBB, count: 1024)
+                version: futureTarget, data: Data(repeating: 0xBB, count: 1024)
             )
             fixture.client.updateResult = .failure(.rejected(.updateSignatureRejected))
             fixture.holdAdmin = true
@@ -821,7 +932,7 @@ enum HIDPrivilegeFeedbackSelfTest {
                   "self-update rejection logs concise reason")
             fixture.client.handshakeResults = [.success(HIDHelperHandshake(
                 helperProtocolVersion: HIDHelperConstants.protocolVersion,
-                helperVersion: "12511"
+                helperVersion: futureTarget
             ))]
             fixture.finishPendingAdmin(.success)
             fixture.advance(by: 0.3)
@@ -831,13 +942,13 @@ enum HIDPrivilegeFeedbackSelfTest {
             bridge.stop()
         }
         do {
-            let fixture = HelperFixture(status: .outdated(installed: "12509", expected: "12511"), expectedVersion: "12511",
+            let fixture = HelperFixture(status: .outdated(installed: protectedOld, expected: futureTarget), expectedVersion: futureTarget,
                                         handshakeResult: .success(HIDHelperHandshake(
                                             helperProtocolVersion: HIDHelperConstants.protocolVersion,
-                                            helperVersion: "12509"
+                                            helperVersion: protectedOld
                                         )))
             fixture.updateCandidate = HIDHelperUpdateCandidate(
-                version: "12511", data: Data(repeating: 0xCC, count: 512)
+                version: futureTarget, data: Data(repeating: 0xCC, count: 512)
             )
             fixture.client.updateResult = .failure(.rejected(.updateSignatureRejected))
             fixture.adminOutcome = .cancelled
@@ -853,14 +964,14 @@ enum HIDPrivilegeFeedbackSelfTest {
                   bridge.captureState == .openFailed(.helperNeedsUpdate),
                   "automatic update fallback is not repeated on every retry")
             // Explicit retry triggers one admin prompt again and recovers.
-            fixture.status = .outdated(installed: "12509", expected: "12511")
+            fixture.status = .outdated(installed: protectedOld, expected: futureTarget)
             fixture.adminOutcome = .success
             fixture.client.handshakeResults = [.success(HIDHelperHandshake(
                 helperProtocolVersion: HIDHelperConstants.protocolVersion,
-                helperVersion: "12511"
+                helperVersion: futureTarget
             ))]
             fixture.onAdminAction = { [weak fixture] action in
-                if action == .update { fixture?.status = .current(version: "12511") }
+                if action == .update { fixture?.status = .current(version: futureTarget) }
             }
             bridge.performAdminActionForTesting(.update)
             fixture.advance(by: 0.3)
@@ -871,10 +982,10 @@ enum HIDPrivilegeFeedbackSelfTest {
         }
         // Missing candidate also falls back to admin update exactly once.
         do {
-            let fixture = HelperFixture(status: .outdated(installed: "12509", expected: "12511"), expectedVersion: "12511",
+            let fixture = HelperFixture(status: .outdated(installed: protectedOld, expected: futureTarget), expectedVersion: futureTarget,
                                         handshakeResult: .success(HIDHelperHandshake(
                                             helperProtocolVersion: HIDHelperConstants.protocolVersion,
-                                            helperVersion: "12509"
+                                            helperVersion: protectedOld
                                         )))
             fixture.updateCandidate = nil
             fixture.adminOutcome = .cancelled
@@ -890,10 +1001,10 @@ enum HIDPrivilegeFeedbackSelfTest {
 
         // Protocol mismatch triggers the same fallback policy.
         do {
-            let fixture = HelperFixture(status: .outdated(installed: "12509", expected: "12511"), expectedVersion: "12511",
+            let fixture = HelperFixture(status: .outdated(installed: protectedOld, expected: futureTarget), expectedVersion: futureTarget,
                                         handshakeResult: .success(HIDHelperHandshake(
                                             helperProtocolVersion: HIDHelperConstants.protocolVersion + 1,
-                                            helperVersion: "12511"
+                                            helperVersion: futureTarget
                                         )))
             fixture.adminOutcome = .cancelled
             let (bridge, logs) = makeBridgeWithLogs(helper: fixture)
@@ -907,10 +1018,10 @@ enum HIDPrivilegeFeedbackSelfTest {
 
         // Completed update state: newer helper is accepted without update.
         do {
-            let fixture = HelperFixture(status: .outdated(installed: "12509", expected: "12511"), expectedVersion: "12511",
+            let fixture = HelperFixture(status: .outdated(installed: protectedOld, expected: futureTarget), expectedVersion: futureTarget,
                                         handshakeResult: .success(HIDHelperHandshake(
                                             helperProtocolVersion: HIDHelperConstants.protocolVersion,
-                                            helperVersion: "12511"
+                                            helperVersion: futureTarget
                                         )))
             let (bridge, _) = makeBridgeWithLogs(helper: fixture)
             bridge.startForTesting()
@@ -924,7 +1035,7 @@ enum HIDPrivilegeFeedbackSelfTest {
         // Repair force-reinstalls even when files look current; uninstall
         // surfaces the installable state without reconnecting.
         do {
-            let fixture = HelperFixture(status: .current(version: "12511"), expectedVersion: "12511")
+            let fixture = HelperFixture(status: .current(version: HIDHelperConstants.helperVersion), expectedVersion: HIDHelperConstants.helperVersion)
             let (bridge, logs) = makeBridgeWithLogs(helper: fixture)
             bridge.startForTesting()
             bridge.repairHelperForTesting()
@@ -940,7 +1051,7 @@ enum HIDPrivilegeFeedbackSelfTest {
             // console.reinstallHelper -> provider.repairHIDHelper -> repairHelper:
             // current files with an unloaded/crashed LaunchDaemon still prompt
             // the admin-authorized installer.
-            let fixture = HelperFixture(status: .current(version: "12511"), expectedVersion: "12511")
+            let fixture = HelperFixture(status: .current(version: HIDHelperConstants.helperVersion), expectedVersion: HIDHelperConstants.helperVersion)
             fixture.client.handshakeResults = [.failure(.unavailable)]
             let (bridge, _) = makeBridgeWithLogs(helper: fixture)
             bridge.startForTesting()
@@ -948,7 +1059,7 @@ enum HIDPrivilegeFeedbackSelfTest {
                   fixture.adminActions.isEmpty,
                   "crashed/unloaded current helper surfaces unavailable without auto prompt")
             fixture.client.handshakeResults = [.success(HIDHelperHandshake(
-                helperProtocolVersion: HIDHelperConstants.protocolVersion, helperVersion: "12511"
+                helperProtocolVersion: HIDHelperConstants.protocolVersion, helperVersion: HIDHelperConstants.helperVersion
             ))]
             bridge.repairHelperForTesting()
             check(fixture.adminActions == [.install],
@@ -1007,6 +1118,53 @@ enum HIDPrivilegeFeedbackSelfTest {
                   "uninstall success clears helper state and immediately maps the console row to yellow Install without extra feedback")
             bridge.stop()
         }
+        // Uninstall remains available for abnormal non-current helpers and
+        // preserves the same admin feedback/state restoration rules.
+        do {
+            for status in [HIDHelperInstallationStatus.invalidSignature, .incomplete,
+                           .outdated(installed: "12509", expected: "12510")] {
+                let fixture = HelperFixture(status: status, expectedVersion: "12510")
+                fixture.onAdminAction = { [weak fixture] action in
+                    if action == .uninstall { fixture?.status = .notInstalled }
+                }
+                let (bridge, logs) = makeBridgeWithLogs(helper: fixture)
+                var feedback: [HIDHelperAdminFeedback] = []
+                bridge.onAdminFeedback = { feedback.append($0) }
+                bridge.startForTesting()
+                let beforeControl = HelperControlState.resolve(capture: bridge.captureState,
+                                                               installation: bridge.helperInstallationStatus)
+                check(beforeControl.offersSecondaryUninstall &&
+                      (status == .outdated(installed: "12509", expected: "12510")
+                        ? bridge.captureState == .waiting
+                        : bridge.captureState == .openFailed(.helperNeedsReinstall)),
+                      "abnormal non-current helper starts outside current state")
+                bridge.performAdminActionForTesting(.uninstall)
+                let afterControl = HelperControlState.resolve(capture: bridge.captureState,
+                                                              installation: bridge.helperInstallationStatus)
+                check(fixture.adminActions == [.uninstall] && feedback.isEmpty &&
+                      bridge.helperInstallationStatus == .notInstalled &&
+                      bridge.captureState == .openFailed(.helperNotInstalled) &&
+                      afterControl == .notInstalled &&
+                      logs().contains("[CAST-HID] helper admin completed action=uninstall"),
+                      "abnormal non-current helper uninstall succeeds with admin action and clears state")
+                bridge.stop()
+            }
+            let failed = HelperFixture(status: .invalidSignature)
+            failed.adminOutcome = .failed(code: 5)
+            let (failedBridge, failedLogs) = makeBridgeWithLogs(helper: failed)
+            var failedFeedback: [HIDHelperAdminFeedback] = []
+            failedBridge.onAdminFeedback = { failedFeedback.append($0) }
+            failedBridge.startForTesting()
+            let beforeFailure = failedBridge.captureState
+            failedBridge.performAdminActionForTesting(.uninstall)
+            check(failed.adminActions == [.uninstall] &&
+                  failedBridge.captureState == beforeFailure &&
+                  failedBridge.captureState == .openFailed(.helperNeedsReinstall) &&
+                  failedFeedback == [.failed(.uninstall, code: 5)] &&
+                  failedLogs().contains("[CAST-HID] helper admin failed action=uninstall reason=adminFailed code=5"),
+                  "failed uninstall of abnormal helper preserves repair-needed state and feedback")
+            failedBridge.stop()
+        }
 
         // Admin completion pushes settled helper state to the console immediately
         // (no page transition or second click needed), while cancellation/failure
@@ -1035,15 +1193,15 @@ enum HIDPrivilegeFeedbackSelfTest {
                   HelperControlState.resolve(capture: console.chromecastCapture,
                                              installation: console.helperInstallationStatus) == .notInstalled,
                   "install authorization keeps the not-installed row disabled until completion")
-            fixture.status = .current(version: "12511")
+            fixture.status = .current(version: HIDHelperConstants.helperVersion)
             fixture.finishPendingAdmin(.success)
             let resolved = HelperControlState.resolve(capture: console.chromecastCapture,
                                                       installation: console.helperInstallationStatus)
             let row = PrivacyRowStatus.helper(resolved)
             check(progress == [true, false] && !console.helperAdminActionInProgress &&
-                  completionState?.0 == .current(version: "12511") &&
+                  completionState?.0 == .current(version: HIDHelperConstants.helperVersion) &&
                   completionState?.1 == .waiting &&
-                  console.helperInstallationStatus == .current(version: "12511") &&
+                  console.helperInstallationStatus == .current(version: HIDHelperConstants.helperVersion) &&
                   console.chromecastCapture == .waiting &&
                   resolved == .installed && resolved.actionTitleKey == "卸载" &&
                   row.tone == .green &&
@@ -1116,12 +1274,12 @@ enum HIDPrivilegeFeedbackSelfTest {
             bridge.stop()
         }
         do {
-            let fixture = HelperFixture(status: .outdated(installed: "12509", expected: "12511"),
-                                        expectedVersion: "12511")
+            let fixture = HelperFixture(status: .outdated(installed: "12509", expected: HIDHelperConstants.helperVersion),
+                                        expectedVersion: HIDHelperConstants.helperVersion)
             fixture.holdAdmin = true
             let (bridge, _) = makeBridgeWithLogs(helper: fixture)
             let console = ConsoleViewModel()
-            console.helperInstallationStatus = .outdated(installed: "12509", expected: "12511")
+            console.helperInstallationStatus = .outdated(installed: "12509", expected: HIDHelperConstants.helperVersion)
             console.chromecastCapture = .openFailed(.helperNeedsUpdate)
             var progress: [Bool] = []
             bridge.onAdminActionInProgressChanged = { inProgress in
@@ -1133,12 +1291,12 @@ enum HIDPrivilegeFeedbackSelfTest {
                 }
             }
             bridge.performAdminActionForTesting(.update)
-            fixture.status = .current(version: "12511")
+            fixture.status = .current(version: HIDHelperConstants.helperVersion)
             fixture.finishPendingAdmin(.success)
             let resolved = HelperControlState.resolve(capture: console.chromecastCapture,
                                                       installation: console.helperInstallationStatus)
             check(progress == [true, false] &&
-                  console.helperInstallationStatus == .current(version: "12511") &&
+                  console.helperInstallationStatus == .current(version: HIDHelperConstants.helperVersion) &&
                   console.chromecastCapture == .waiting &&
                   resolved == .installed && resolved.actionTitleKey == "卸载" &&
                   PrivacyRowStatus.helper(resolved).tone == .green,
@@ -1167,12 +1325,12 @@ enum HIDPrivilegeFeedbackSelfTest {
                                              installation: console.helperInstallationStatus) == .needsRepair,
                   "repair fixture starts in red repair-needed state")
             bridge.repairHelperForTesting()
-            fixture.status = .current(version: "12511")
+            fixture.status = .current(version: HIDHelperConstants.helperVersion)
             fixture.finishPendingAdmin(.success)
             let resolved = HelperControlState.resolve(capture: console.chromecastCapture,
                                                       installation: console.helperInstallationStatus)
             check(progress == [true, false] &&
-                  console.helperInstallationStatus == .current(version: "12511") &&
+                  console.helperInstallationStatus == .current(version: HIDHelperConstants.helperVersion) &&
                   console.chromecastCapture == .waiting &&
                   resolved == .installed && resolved.actionTitleKey == "卸载" &&
                   PrivacyRowStatus.helper(resolved).tone == .green,
@@ -1187,7 +1345,7 @@ enum HIDPrivilegeFeedbackSelfTest {
             let denied = RuntimePermissionState(accessibility: false, inputMonitoring: false)
             let granted = RuntimePermissionState(accessibility: true, inputMonitoring: true)
             var policy = PermissionRuntimePolicy()
-            let fixture = HelperFixture(status: .notInstalled, expectedVersion: "12511")
+            let fixture = HelperFixture(status: .notInstalled, expectedVersion: HIDHelperConstants.helperVersion)
             fixture.holdAdmin = true
             let (bridge, logs) = makeBridgeWithLogs(helper: fixture)
             let console = ConsoleViewModel()
@@ -1227,14 +1385,14 @@ enum HIDPrivilegeFeedbackSelfTest {
             check(tick(denied, now: 1) == .none && bridge.isAdminActionInProgressForTesting &&
                   progress == [true] && !logs().joined(separator: "\n").contains("admin cancelled"),
                   "permission tick during admin install does not stop or cancel it")
-            fixture.status = .current(version: "12511")
+            fixture.status = .current(version: HIDHelperConstants.helperVersion)
             fixture.finishPendingAdmin(.success)
             let installedControl = HelperControlState.resolve(capture: console.chromecastCapture,
                                                                installation: console.helperInstallationStatus)
             let installedRow = PrivacyRowStatus.helper(installedControl)
             check(progress == [true, false] &&
                   logs().contains("[CAST-HID] helper admin completed action=install") &&
-                  console.helperInstallationStatus == .current(version: "12511") &&
+                  console.helperInstallationStatus == .current(version: HIDHelperConstants.helperVersion) &&
                   console.chromecastCapture == .waiting &&
                   !console.helperAdminActionInProgress &&
                   installedControl == .installed && installedControl.actionTitleKey == "卸载" &&
@@ -1246,7 +1404,7 @@ enum HIDPrivilegeFeedbackSelfTest {
             check(bridge.isRunning, "successful admin install reconnects helper before permissions")
             check(tick(denied, now: 2) == .stop && !bridge.isRunning,
                   "denied permissions still stop settled helper capture after admin action")
-            check(console.helperInstallationStatus == .current(version: "12511") &&
+            check(console.helperInstallationStatus == .current(version: HIDHelperConstants.helperVersion) &&
                   HelperControlState.resolve(capture: console.chromecastCapture,
                                              installation: console.helperInstallationStatus) == .installed,
                   "settled helper teardown preserves installed console state")
@@ -1256,7 +1414,7 @@ enum HIDPrivilegeFeedbackSelfTest {
         }
         do {
             let denied = RuntimePermissionState(accessibility: false, inputMonitoring: false)
-            let fixture = HelperFixture(status: .notInstalled, expectedVersion: "12511")
+            let fixture = HelperFixture(status: .notInstalled, expectedVersion: HIDHelperConstants.helperVersion)
             fixture.holdAdmin = true
             let (bridge, logs) = makeBridgeWithLogs(helper: fixture)
             let console = ConsoleViewModel()
@@ -1302,7 +1460,7 @@ enum HIDPrivilegeFeedbackSelfTest {
         }
         do {
             let denied = RuntimePermissionState(accessibility: false, inputMonitoring: false)
-            let fixture = HelperFixture(status: .notInstalled, expectedVersion: "12511")
+            let fixture = HelperFixture(status: .notInstalled, expectedVersion: HIDHelperConstants.helperVersion)
             fixture.holdAdmin = true
             let (bridge, logs) = makeBridgeWithLogs(helper: fixture)
             let console = ConsoleViewModel()
@@ -1348,11 +1506,11 @@ enum HIDPrivilegeFeedbackSelfTest {
         }
         do {
             let denied = RuntimePermissionState(accessibility: false, inputMonitoring: false)
-            let fixture = HelperFixture(status: .current(version: "12511"), expectedVersion: "12511")
+            let fixture = HelperFixture(status: .current(version: HIDHelperConstants.helperVersion), expectedVersion: HIDHelperConstants.helperVersion)
             fixture.holdAdmin = true
             let (bridge, logs) = makeBridgeWithLogs(helper: fixture)
             let console = ConsoleViewModel()
-            console.helperInstallationStatus = .current(version: "12511")
+            console.helperInstallationStatus = .current(version: HIDHelperConstants.helperVersion)
             console.chromecastCapture = .waiting
             var policy = PermissionRuntimePolicy()
             var progress: [Bool] = []
@@ -1395,13 +1553,13 @@ enum HIDPrivilegeFeedbackSelfTest {
         do {
             let denied = RuntimePermissionState(accessibility: false, inputMonitoring: false)
             let fixture = HelperFixture(
-                status: .current(version: "12511"), expectedVersion: "12511",
+                status: .current(version: HIDHelperConstants.helperVersion), expectedVersion: HIDHelperConstants.helperVersion,
                 handshakeResult: .failure(.unavailable)
             )
             fixture.holdAdmin = true
             let (bridge, logs) = makeBridgeWithLogs(helper: fixture)
             let console = ConsoleViewModel()
-            console.helperInstallationStatus = .current(version: "12511")
+            console.helperInstallationStatus = .current(version: HIDHelperConstants.helperVersion)
             console.chromecastCapture = .openFailed(.helperUnavailable)
             var policy = PermissionRuntimePolicy()
             var progress: [Bool] = []
@@ -1426,13 +1584,13 @@ enum HIDPrivilegeFeedbackSelfTest {
             check(tick(now: 1) == .none && bridge.isAdminActionInProgressForTesting &&
                   progress == [true] && fixture.adminActions == [.install],
                   "denied-permission tick keeps pending repair authorization alive")
-            fixture.status = .current(version: "12511")
+            fixture.status = .current(version: HIDHelperConstants.helperVersion)
             fixture.finishPendingAdmin(.success)
             let repairControl = HelperControlState.resolve(capture: console.chromecastCapture,
                                                             installation: console.helperInstallationStatus)
             check(progress == [true, false] &&
                   logs().contains("[CAST-HID] helper admin completed action=install") &&
-                  console.helperInstallationStatus == .current(version: "12511") &&
+                  console.helperInstallationStatus == .current(version: HIDHelperConstants.helperVersion) &&
                   console.chromecastCapture == .waiting &&
                   repairControl == .installed && repairControl.actionTitleKey == "卸载" &&
                   PrivacyRowStatus.helper(repairControl).tone == .green,
@@ -1441,12 +1599,12 @@ enum HIDPrivilegeFeedbackSelfTest {
         }
         do {
             let denied = RuntimePermissionState(accessibility: false, inputMonitoring: false)
-            let fixture = HelperFixture(status: .outdated(installed: "12509", expected: "12511"),
-                                        expectedVersion: "12511")
+            let fixture = HelperFixture(status: .outdated(installed: "12509", expected: HIDHelperConstants.helperVersion),
+                                        expectedVersion: HIDHelperConstants.helperVersion)
             fixture.holdAdmin = true
             let (bridge, logs) = makeBridgeWithLogs(helper: fixture)
             let console = ConsoleViewModel()
-            console.helperInstallationStatus = .outdated(installed: "12509", expected: "12511")
+            console.helperInstallationStatus = .outdated(installed: "12509", expected: HIDHelperConstants.helperVersion)
             console.chromecastCapture = .openFailed(.helperNeedsUpdate)
             var policy = PermissionRuntimePolicy()
             var progress: [Bool] = []
@@ -1470,13 +1628,13 @@ enum HIDPrivilegeFeedbackSelfTest {
             check(tick(now: 1) == .none && bridge.isAdminActionInProgressForTesting &&
                   progress == [true] && fixture.adminActions == [.update],
                   "denied-permission tick keeps pending update authorization alive")
-            fixture.status = .current(version: "12511")
+            fixture.status = .current(version: HIDHelperConstants.helperVersion)
             fixture.finishPendingAdmin(.success)
             let updateControl = HelperControlState.resolve(capture: console.chromecastCapture,
                                                             installation: console.helperInstallationStatus)
             check(progress == [true, false] &&
                   logs().contains("[CAST-HID] helper admin completed action=update") &&
-                  console.helperInstallationStatus == .current(version: "12511") &&
+                  console.helperInstallationStatus == .current(version: HIDHelperConstants.helperVersion) &&
                   console.chromecastCapture == .waiting &&
                   updateControl == .installed && updateControl.actionTitleKey == "卸载" &&
                   PrivacyRowStatus.helper(updateControl).tone == .green,
@@ -1491,13 +1649,13 @@ enum HIDPrivilegeFeedbackSelfTest {
         do {
             // Rapid crash: new helper unavailable every attempt for >15s, then
             // watchdog-restored old helper answers at ~16.3s.
-            let fixture = HelperFixture(status: .outdated(installed: "12509", expected: "12511"), expectedVersion: "12511")
+            let fixture = HelperFixture(status: .outdated(installed: protectedOld, expected: futureTarget), expectedVersion: futureTarget)
             let old = Result<HIDHelperHandshake, HIDHelperClientFailure>.success(HIDHelperHandshake(
-                helperProtocolVersion: HIDHelperConstants.protocolVersion, helperVersion: "12509"
+                helperProtocolVersion: HIDHelperConstants.protocolVersion, helperVersion: protectedOld
             ))
             fixture.client.handshakeResults = [old]
                 + Array(repeating: .failure(.unavailable), count: 16) + [old]
-            fixture.updateCandidate = HIDHelperUpdateCandidate(version: "12511", data: Data(repeating: 0xAA, count: 4096))
+            fixture.updateCandidate = HIDHelperUpdateCandidate(version: futureTarget, data: Data(repeating: 0xAA, count: 4096))
             let (bridge, logs) = makeBridgeWithLogs(helper: fixture)
             let startTime = fixture.nowValue
             bridge.startForTesting()
@@ -1517,13 +1675,13 @@ enum HIDPrivilegeFeedbackSelfTest {
         do {
             // Slow start/recovery beyond the watchdog timeout but inside the
             // grace window: old helper becomes reachable at ~19.3s.
-            let fixture = HelperFixture(status: .outdated(installed: "12509", expected: "12511"), expectedVersion: "12511")
+            let fixture = HelperFixture(status: .outdated(installed: protectedOld, expected: futureTarget), expectedVersion: futureTarget)
             let old = Result<HIDHelperHandshake, HIDHelperClientFailure>.success(HIDHelperHandshake(
-                helperProtocolVersion: HIDHelperConstants.protocolVersion, helperVersion: "12509"
+                helperProtocolVersion: HIDHelperConstants.protocolVersion, helperVersion: protectedOld
             ))
             fixture.client.handshakeResults = [old]
                 + Array(repeating: .failure(.unavailable), count: 19) + [old]
-            fixture.updateCandidate = HIDHelperUpdateCandidate(version: "12511", data: Data(repeating: 0xAC, count: 2048))
+            fixture.updateCandidate = HIDHelperUpdateCandidate(version: futureTarget, data: Data(repeating: 0xAC, count: 2048))
             let (bridge, logs) = makeBridgeWithLogs(helper: fixture)
             let startTime = fixture.nowValue
             bridge.startForTesting()
@@ -1542,12 +1700,12 @@ enum HIDPrivilegeFeedbackSelfTest {
             // Sustained failure beyond the full watchdog+grace window enters
             // manual repair once, stops retrying/log-spamming, and the repair
             // entry still forces a reinstall and clears manual repair.
-            let fixture = HelperFixture(status: .outdated(installed: "12509", expected: "12511"), expectedVersion: "12511")
+            let fixture = HelperFixture(status: .outdated(installed: protectedOld, expected: futureTarget), expectedVersion: futureTarget)
             let old = Result<HIDHelperHandshake, HIDHelperClientFailure>.success(HIDHelperHandshake(
-                helperProtocolVersion: HIDHelperConstants.protocolVersion, helperVersion: "12509"
+                helperProtocolVersion: HIDHelperConstants.protocolVersion, helperVersion: protectedOld
             ))
             fixture.client.handshakeResults = [old] + Array(repeating: .failure(.unavailable), count: 80)
-            fixture.updateCandidate = HIDHelperUpdateCandidate(version: "12511", data: Data(repeating: 0xAB, count: 1024))
+            fixture.updateCandidate = HIDHelperUpdateCandidate(version: futureTarget, data: Data(repeating: 0xAB, count: 1024))
             let (bridge, logs) = makeBridgeWithLogs(helper: fixture)
             bridge.startForTesting()
             fixture.advance(by: 60)
@@ -1564,9 +1722,9 @@ enum HIDPrivilegeFeedbackSelfTest {
                   logs().count == logCountAtTimeout &&
                   bridge.manualRepairRequiredForTesting,
                   "manual repair state stops automatic retries instead of looping")
-            fixture.status = .current(version: "12511")
+            fixture.status = .current(version: futureTarget)
             fixture.client.handshakeResults = [.success(HIDHelperHandshake(
-                helperProtocolVersion: HIDHelperConstants.protocolVersion, helperVersion: "12511"
+                helperProtocolVersion: HIDHelperConstants.protocolVersion, helperVersion: futureTarget
             ))]
             bridge.repairHelperForTesting()
             fixture.advance(by: 0.3)
@@ -1579,13 +1737,13 @@ enum HIDPrivilegeFeedbackSelfTest {
 
         // Candidate hash mismatches are rejected before any self-update XPC.
         do {
-            let fixture = HelperFixture(status: .outdated(installed: "12509", expected: "12511"), expectedVersion: "12511",
+            let fixture = HelperFixture(status: .outdated(installed: protectedOld, expected: futureTarget), expectedVersion: futureTarget,
                                         handshakeResult: .success(HIDHelperHandshake(
                                             helperProtocolVersion: HIDHelperConstants.protocolVersion,
-                                            helperVersion: "12509"
+                                            helperVersion: protectedOld
                                         )))
             fixture.updateCandidate = HIDHelperUpdateCandidate(
-                version: "12511", data: Data(repeating: 0xDD, count: 512),
+                version: futureTarget, data: Data(repeating: 0xDD, count: 512),
                 sha256: String(repeating: "0", count: 64)
             )
             fixture.adminOutcome = .cancelled

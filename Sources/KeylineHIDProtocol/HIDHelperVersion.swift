@@ -99,6 +99,16 @@ public enum HIDHelperUpdatePolicy {
         case rejected(HIDHelperUpdateRejection)
     }
 
+    /// Released helpers before this build spawn the rollback watchdog in the
+    /// launchd job's process group; launchd kills it when the old helper exits.
+    /// In-place self-update from those helpers is therefore not protected.
+    public static let minimumProtectedSelfUpdateVersion = "12512"
+
+    public static func supportsProtectedSelfUpdate(helperVersion: String) -> Bool {
+        guard HIDHelperVersion.isValid(helperVersion) else { return false }
+        return HIDHelperVersion.isAtLeast(helperVersion, minimumProtectedSelfUpdateVersion)
+    }
+
     /// Pure version gate shared by helper commit and app-side pre-checks.
     public static func validateVersion(candidate: String, current: String) -> Validation {
         guard HIDHelperVersion.isValid(candidate), HIDHelperVersion.isValid(current) else {

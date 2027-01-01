@@ -1,5 +1,6 @@
 #if DEBUG
 import AppKit
+import KeylineHIDProtocol
 import SwiftUI
 
 /// Offline sidebar-selection regression and benchmark: real workbench view,
@@ -40,7 +41,7 @@ enum WorkspaceSelectionSelfTest {
         console.accessibilityGranted = true
         console.inputMonitoringGranted = true
         console.bluetoothGranted = true
-        console.helperInstallationStatus = .current(version: "12511")
+        console.helperInstallationStatus = .current(version: HIDHelperConstants.helperVersion)
         console.chromecastCapture = .waiting
         console.chromecastConnected = true
         console.chromecastBLEConnected = true

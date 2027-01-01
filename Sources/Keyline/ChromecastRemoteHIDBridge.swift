@@ -454,6 +454,18 @@ final class ChromecastRemoteHIDBridge {
     private func beginSelfUpdate(from currentVersion: String, generation: Int) {
         guard generation == helperClientGeneration, helperPhase == .handshaking,
               let client = helperClient else { return }
+        guard HIDHelperUpdatePolicy.supportsProtectedSelfUpdate(helperVersion: currentVersion) else {
+            log("[CAST-HID] helper self-update blocked reason=unprotectedOldHelper mode=root-helper")
+            if autoAdminUpdateAttempted {
+                discardHelperClient()
+                failHelper(.helperNeedsUpdate, reason: "unprotectedOldHelper")
+            } else {
+                // Keep the handshake state so performAdminAction captures
+                // wasRunning=true and can restore it if admin auth is cancelled.
+                fallbackAdminUpdateOrFail(reason: "unprotectedOldHelper")
+            }
+            return
+        }
         guard let candidate = helper.loadUpdateCandidate(),
               candidate.version == helper.expectedHelperVersion,
               HIDHelperBinaryIdentity.validSHA256(candidate.sha256),
@@ -585,6 +597,16 @@ final class ChromecastRemoteHIDBridge {
                 if action == .uninstall {
                     self.failHelper(.helperNotInstalled, reason: "uninstalled")
                 } else {
+                    if action == .update {
+                        // The admin-authorized installer keeps a pending
+                        // journal and detached rollback watchdog until the new
+                        // helper confirms health. Retry across that window so a
+                        // failed start can recover to the previous helper.
+                        self.postUpdatePending = true
+                        self.postUpdateAttempts = 0
+                        self.postUpdateHealthDeadline = self.helper.now()
+                            + HIDHelperUpdateTiming.postUpdateHealthRetryWindow
+                    }
                     self.helper.scheduleReconnect(HIDHelperUpdateTiming.postUpdateReconnectDelay) { [weak self] in
                         guard let self, !self.isRunning else { return }
                         self.beginStart()

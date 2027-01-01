@@ -10,13 +10,7 @@ import KeylineHIDHelperCore
 // declared version/hash and embedded build marker, and are confirmed or rolled
 // back across the process restart boundary.
 private func spawnRollbackWatchdog(_ paths: HIDHelperUpdatePaths, _ timeout: TimeInterval) -> Bool {
-    guard let argument0 = strdup(paths.backupHelper),
-          let argument1 = strdup("--rollback-watchdog") else { return false }
-    defer { free(argument0); free(argument1) }
-    var argv: [UnsafeMutablePointer<CChar>?] = [argument0, argument1, nil]
-    var pid: pid_t = 0
-    let result = posix_spawn(&pid, paths.backupHelper, nil, nil, &argv, environ)
-    return result == 0 && pid > 0
+    HIDHelperWatchdogProcess.spawn(executablePath: paths.backupHelper)
 }
 
 private func retainBuildMarker() -> Int {

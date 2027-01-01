@@ -304,7 +304,6 @@
 
 // Optional independently installed pointer module settings.
 "未安装模块" = "Module not installed";
-"未加载，请在 Hammerspoon 中重新加载配置" = "Not loaded — choose Reload Config in Hammerspoon";
 "等待模块应用配置" = "Waiting for the module to apply configuration";
 "鼠标控制" = "Mouse Control";
 "请为 Hammerspoon 开启辅助功能权限" = "Allow Accessibility access for Hammerspoon";
@@ -313,7 +312,6 @@
 "转换已停用" = "Conversion disabled";
 "转换未运行" = "Conversion is not running";
 "启用转换" = "Enable conversion";
-"安装模块…" = "Install Module…";
 "固定输入组" = "Fixed input set";
 "向上移动" = "Move up";
 "向下移动" = "Move down";
@@ -326,15 +324,7 @@
 "移动速度" = "Pointer speed";
 "打开 Hammerspoon" = "Open Hammerspoon";
 "未找到 Hammerspoon，请先安装官方应用。" = "Hammerspoon was not found. Install the official application first.";
-"更新模块…" = "Update Module…";
-"模块操作未完成" = "Module Operation Not Completed";
-"选择解压后的独立模块文件夹" = "Select the extracted standalone module folder";
-"安装此独立模块？" = "Install this independent module?";
-"该模块将在 Hammerspoon 中执行。仅安装可信来源的模块，不会修改按键方案。" = "This module runs in Hammerspoon. Install only trusted code. Key bindings will not be modified.";
 "安装" = "Install";
-"移除独立模块？" = "Remove the independent module?";
-"停止转换并移除模块文件，保留其他脚本和所有按键方案。" = "Stop conversion and remove module files. Keep other scripts and all key binding profiles.";
-"移除" = "Remove";
 "当前应用中暂停转换" = "Paused in the current application";
 
 "启用鼠标转换" = "Enable Mouse Conversion";
@@ -404,7 +394,6 @@
 
 "输入监控仍不可用" = "Input Monitoring is still unavailable";
 
-"准备鼠标模块" = "Prepare Mouse Module";
 "授予 Hammerspoon 权限…" = "Authorize Hammerspoon…";
 "如果 Hammerspoon 已打开，在它的 Console 中粘贴加载命令并回车。" = "If Hammerspoon is already open, paste the loading command into its Console and press Return.";
 
@@ -577,3 +566,49 @@
 "音频可用" = "Audio available";
 
 "音频不可用" = "Audio unavailable";
+
+/* Scheme library read-only retry and verified backup recovery. */
+"重试读取" = "Retry";
+"恢复备份" = "Restore Backup";
+"恢复方案备份？" = "Restore scheme backup?";
+"将先保留当前原始数据并验证所选备份；失败时不会覆盖原数据。" = "The current original data is backed up first and the selected backup is verified; failure never overwrites the original data.";
+"恢复备份失败，原始数据已保留。" = "Could not restore the backup. The original data was kept.";
+"可重试读取方案；恢复备份前会先验证备份并保留当前原始数据。" = "Retry reading the schemes; restores verify the backup first and preserve the current original data.";
+
+"卸载按键助手" = "Uninstall HID Helper";
+
+/* Localized pointer module operation failures. */
+"模块未安装" = "Module is not installed.";
+"无法确认鼠标模块已释放输入。请退出 Hammerspoon 后重试；其他脚本不会被移除。" = "Cannot confirm the module released its inputs. Quit Hammerspoon and retry; other scripts will not be removed.";
+"模块包不受支持或校验不一致。" = "Unsupported module package or checksum mismatch.";
+"模块输入说明缺失或已更改。" = "Module input description is missing or changed.";
+"检查期间模块包发生变化，未安装任何内容。" = "Package changed during inspection. Nothing was installed.";
+"已存在不受管理的模块目录，未覆盖任何内容。" = "Unmanaged module directory already exists; nothing was overwritten.";
+"现有加载配置需要检查，未覆盖任何内容。" = "Existing loader needs inspection; nothing was overwritten.";
+"请先更新鼠标模块再加载。" = "Update the module before loading it.";
+"输入说明不受支持。" = "Unsupported input description.";
+"未安装 Hammerspoon。" = "Hammerspoon is not installed.";
+"已安装的鼠标模块与当前 Keyline 版本不匹配。" = "The installed module does not match this Keyline build.";
+"Hammerspoon 未确认加载鼠标模块，请重试。" = "Hammerspoon did not acknowledge loading the Keyline module. Try again.";
+"请先在 Hammerspoon 中加载鼠标模块，再启用鼠标控制。" = "Load the Keyline module in Hammerspoon before enabling mouse control.";
+"请先为 Hammerspoon 开启辅助功能权限，再启用鼠标控制。" = "Allow Accessibility access for Hammerspoon before enabling mouse control.";
+"Hammerspoon 未加载鼠标模块。" = "Hammerspoon did not load the Keyline module.";
+"请先更新鼠标模块再启用。" = "Update the module before enabling it.";
+"移动速度或排除的应用标识无效。" = "Invalid speed or excluded application identifier.";
+"Hammerspoon 会话已变化，请重新启用鼠标控制。" = "The Hammerspoon session changed. Enable mouse control again.";
+"已授权的 Hammerspoon 已变化，请重试。" = "The authorized host changed. Try again.";
+"鼠标模块未确认此操作，转换未生效。" = "The module did not acknowledge this operation. Conversion is not confirmed.";
+"鼠标模块文件被修改或包含非本应用文件，未删除任何内容。" = "Module files were modified or contain unowned files. Nothing was deleted.";
+"输入说明被修改，未删除任何内容。" = "Input description was modified. Nothing was deleted.";
+"鼠标模块加载配置被修改，未删除任何内容；请保留 init.lua 并检查模块块。" = "Module loader was modified. Nothing was deleted; preserve your init.lua and inspect its module block.";
+"鼠标模块路径不安全（符号链接、类型异常或文件过大）。" = "Unsafe module path (symlink, unexpected type, or oversized file).";
+"另一个鼠标模块操作正在进行，请重试。" = "Another module operation is in progress. Try again.";
+"无法锁定鼠标模块目录。" = "Cannot lock the module directory.";
+"当前 Keyline 构建缺少内置鼠标模块。" = "This Keyline build is missing its bundled pointer module.";
+"Hammerspoon 没有可用的模块加载通道。" = "Hammerspoon does not have an available module-loading channel.";
+"Hammerspoon 会话已变化或不明确，请重试。" = "The Hammerspoon instance changed or is ambiguous. Try again.";
+"Hammerspoon 拒绝退出，未被强制终止。" = "Hammerspoon declined to quit. It was not forcibly stopped.";
+"Hammerspoon 未按时退出，未被强制终止。" = "Hammerspoon did not quit on time. It was not forcibly stopped.";
+"Hammerspoon 操作超时。" = "The Hammerspoon operation timed out.";
+"Hammerspoon 未完成鼠标模块操作，请重试。" = "Hammerspoon did not complete the module operation. Try again.";
+"鼠标模块操作未完成。" = "The mouse module operation did not complete.";

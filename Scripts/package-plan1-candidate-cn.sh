@@ -73,8 +73,10 @@ fi
 short_version="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$INFO_PLIST" 2>>"$LOG")" || fail "版本号不符合候选规格"
 build_version="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$INFO_PLIST" 2>>"$LOG")" || fail "构建号不符合候选规格"
 bundle_id="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$INFO_PLIST" 2>>"$LOG")" || fail "应用标识不符合候选规格"
-[[ "$short_version" == "1.6.1" ]] || fail "版本号不符合候选规格"
-[[ "$build_version" == "12511" ]] || fail "构建号不符合候选规格"
+expected_short="$(/usr/bin/tr -d '[:space:]' < "$ROOT/VERSION" 2>/dev/null || true)"
+expected_build="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$ROOT/Packaging/Info.plist" 2>/dev/null || true)"
+[[ -n "$expected_short" && "$short_version" == "$expected_short" ]] || fail "版本号不符合候选规格"
+[[ -n "$expected_build" && "$build_version" == "$expected_build" ]] || fail "构建号不符合候选规格"
 [[ "$bundle_id" == "local.keyline.mac" ]] || fail "应用标识不符合候选规格"
 
 if [[ -e "$ZIP" ]]; then

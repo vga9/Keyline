@@ -1,4 +1,5 @@
 import KeylineHIDHelperInstall
+import KeylineHIDProtocol
 import SwiftUI
 
 extension View {
@@ -214,7 +215,7 @@ enum PrivacyNavigationSelfTest {
             (.notInstalled, .waiting),
             (.current(version: "12509"), .waiting),
             (.incomplete, .waiting),
-            (.outdated(installed: "12509", expected: "12511"), .waiting)
+            (.outdated(installed: "12509", expected: HIDHelperConstants.helperVersion), .waiting)
         ]
         for (index, (installation, capture)) in helperCases.enumerated() {
             console.helperInstallationStatus = installation
@@ -222,6 +223,18 @@ enum PrivacyNavigationSelfTest {
             try? await Task.sleep(for: .milliseconds(120))
             host.layoutSubtreeIfNeeded()
             guard privacyRowsAligned("helper-\(index)") else { return false }
+            let abnormal = installation == .incomplete ||
+                { if case .outdated = installation { return true }; return false }()
+            guard (actions.buttons["privacy.helperAction.secondaryAction"] != nil) == abnormal else {
+                print("FAIL helper secondary uninstall visibility", language.rawValue, index,
+                      abnormal, actions.buttons.keys.sorted(),
+                      layoutRecorder.frames(in: host).keys.sorted())
+                return false
+            }
+            if index == 2, let secondary = actions.buttons["privacy.helperAction.secondaryAction"] {
+                secondary()
+                try? await Task.sleep(for: .milliseconds(80))
+            }
             guard let action = actions.buttons["privacy.helperAction"] else {
                 print("FAIL helper action button", language.rawValue, index)
                 return false
@@ -230,7 +243,7 @@ enum PrivacyNavigationSelfTest {
         }
         try? await Task.sleep(for: .milliseconds(120))
         host.layoutSubtreeIfNeeded()
-        guard installedActions == [.install, .uninstall, .update] && repairCalls == 1 else {
+        guard installedActions == [.install, .uninstall, .uninstall, .update] && repairCalls == 1 else {
             print("FAIL helper action routing", language.rawValue, installedActions, repairCalls)
             return false
         }

@@ -21,10 +21,10 @@ public enum HIDHelperConstants {
     public static let protocolVersion: UInt32 = 3
     /// The helper build identity used for update comparisons. Keep in sync
     /// with `Packaging/Info.plist` CFBundleVersion (checked by Scripts).
-    public static let helperVersion = "12511"
+    public static let helperVersion = "12512"
     /// Literal byte marker compiled into the helper binary and verified by the
     /// app, updater and privileged installer before any candidate is accepted.
-    public static let helperVersionMarker = "KEYLINE_HID_HELPER_VERSION=12511"
+    public static let helperVersionMarker = "KEYLINE_HID_HELPER_VERSION=12512"
     public static let maxMessageBytes = 512
     public static let maxUpdateChunkBytes = 48 * 1024
     public static let maxUpdateMessageBytes = 72 * 1024
